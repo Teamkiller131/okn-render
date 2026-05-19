@@ -13,7 +13,7 @@ FrameSync& FrameSync::operator=(FrameSync&& o) noexcept { if(this!=&o){shutdown(
 auto FrameSync::initialize(ID3D12Device5* device, u32) -> bool { return SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_))); }
 void FrameSync::shutdown() { if(fence_){fence_->Release();fence_=nullptr;} }
 auto FrameSync::is_valid() const noexcept -> bool { return fence_ != nullptr; }
-void FrameSync::begin_frame(D3D12CommandQueue& queue) {
+void FrameSync::begin_frame([[maybe_unused]] D3D12CommandQueue& queue) {
     u32 idx = frame_index_ % 4;
     if (fence_values_[idx] != 0 && fence_->GetCompletedValue() < fence_values_[idx]) { fence_->SetEventOnCompletion(fence_values_[idx], nullptr); }
 }

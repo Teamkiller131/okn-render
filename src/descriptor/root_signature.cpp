@@ -1,4 +1,4 @@
-#include <okn/render/descriptor/root_signature.hpp>
+#include <okn/render/pipeline/root_signature.hpp>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

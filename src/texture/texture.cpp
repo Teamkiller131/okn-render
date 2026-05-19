@@ -10,10 +10,10 @@ D3D12Texture::D3D12Texture()=default;D3D12Texture::~D3D12Texture(){shutdown();}
 D3D12Texture::D3D12Texture(D3D12Texture&& o) noexcept : resource_(o.resource_),width_(o.width_),height_(o.height_),format_(o.format_),is_depth_(o.is_depth_){o.resource_=nullptr;}
 D3D12Texture& D3D12Texture::operator=(D3D12Texture&& o) noexcept {if(this!=&o){shutdown();resource_=o.resource_;width_=o.width_;height_=o.height_;format_=o.format_;is_depth_=o.is_depth_;o.resource_=nullptr;}return*this;}
 static DXGI_FORMAT to_dxgi(TextureFormat f){
-    if(f==TextureFormat::kRGBA8_UNORM)return DXGI_FORMAT_R8G8B8A8_UNORM;
-    if(static_cast<int>(f)==4)return DXGI_FORMAT_R16G16B16A16_FLOAT;
-    if(static_cast<int>(f)==5)return DXGI_FORMAT_R32G32B32A32_FLOAT;
-    if(f==TextureFormat::kD32_FLOAT)return DXGI_FORMAT_D32_FLOAT;
+    if(f==TextureFormat::kRGBA8_UNORM) return DXGI_FORMAT_R8G8B8A8_UNORM;
+    if(f==TextureFormat::kRGBA16_FLOAT) return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if(f==TextureFormat::kRGBA32_FLOAT) return DXGI_FORMAT_R32G32B32A32_FLOAT;
+    if(f==TextureFormat::kD32_FLOAT) return DXGI_FORMAT_D32_FLOAT;
     return DXGI_FORMAT_UNKNOWN;
 }
 auto D3D12Texture::initialize(ID3D12Device5* d,u32 w,u32 h,TextureFormat fmt,bool rt,bool depth) -> bool {

@@ -11,8 +11,8 @@ public:
     [[nodiscard]] auto size() const -> usize override;
     [[nodiscard]] auto resource() const -> ID3D12Resource*;
     [[nodiscard]] auto gpu_virtual_address() const -> u64;
-    auto map(void** data) -> bool;
-    void unmap();
+    auto cpu_map(void** data) -> bool;
+    void cpu_unmap();
 private:
     ID3D12Resource* buffer_ = nullptr;
     usize size_ = 0;
