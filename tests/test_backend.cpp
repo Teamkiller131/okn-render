@@ -1,4 +1,225 @@
-﻿// Created by Teamkiller on 2025/12/23.
-//
+﻿#include <doctest/doctest.h>
+#include <okn/render/backend/backend.hpp>
+#include <okn/render/backend/backend_d3d12.hpp>
+#include <okn/render/backend/backend_vulkan.hpp>
+#include <okn/render/backend/backend_metal.hpp>
+#include <okn/render/backend/backend_null.hpp>
+#include <okn/render/backend/backend_gl.hpp>
 
-// test_backend.cpp
+namespace okn::render {
+namespace {
+
+TEST_CASE("BackendSelector - detect_preferred") {
+    auto backend = BackendSelector::detect_preferred();
+#ifdef _WIN32
+    CHECK(backend == Backend::kD3D12);
+#elif defined(__APPLE__)
+    CHECK(backend == Backend::kMetal);
+#elif defined(__linux__)
+    CHECK(backend == Backend::kVulkan);
+#else
+    CHECK(backend == Backend::kNull);
+#endif
+}
+
+TEST_CASE("BackendSelector - is_available") {
+    CHECK(BackendSelector::is_available(Backend::kNull));
+#ifdef _WIN32
+    CHECK(BackendSelector::is_available(Backend::kD3D12));
+#else
+    CHECK_FALSE(BackendSelector::is_available(Backend::kD3D12));
+#endif
+}
+
+TEST_CASE("BackendSelector - name") {
+    auto d3d_name = BackendSelector::name(Backend::kD3D12);
+    CHECK(d3d_name != nullptr);
+    CHECK(d3d_name == std::string("D3D12"));
+
+    auto vk_name = BackendSelector::name(Backend::kVulkan);
+    CHECK(vk_name != nullptr);
+    CHECK(vk_name == std::string("Vulkan"));
+
+    auto mtl_name = BackendSelector::name(Backend::kMetal);
+    CHECK(mtl_name != nullptr);
+    CHECK(mtl_name == std::string("Metal"));
+
+    auto gl_name = BackendSelector::name(Backend::kOpenGL);
+    CHECK(gl_name != nullptr);
+    CHECK(gl_name == std::string("OpenGL"));
+
+    auto null_name = BackendSelector::name(Backend::kNull);
+    CHECK(null_name != nullptr);
+    CHECK(null_name == std::string("Null"));
+}
+
+TEST_CASE("BackendSelector - create_factory null") {
+    auto factory = BackendSelector::create_factory(Backend::kNull);
+    REQUIRE(factory != nullptr);
+    CHECK(factory->backend_type() == Backend::kNull);
+
+    auto device = factory->create_device({});
+    REQUIRE(device != nullptr);
+    CHECK(device->is_valid());
+
+    auto queue = factory->create_queue(device.get());
+    REQUIRE(queue != nullptr);
+
+    auto swapchain = factory->create_swapchain(device.get(), queue.get(), {});
+    REQUIRE(swapchain != nullptr);
+    CHECK(swapchain->width() == 1920);
+    CHECK(swapchain->height() == 1080);
+}
+
+TEST_CASE("BackendSelector - create_factory d3d12") {
+#ifdef _WIN32
+    auto factory = BackendSelector::create_factory(Backend::kD3D12);
+    REQUIRE(factory != nullptr);
+    CHECK(factory->backend_type() == Backend::kD3D12);
+#else
+    auto factory = BackendSelector::create_factory(Backend::kD3D12);
+    CHECK(factory == nullptr);
+#endif
+}
+
+TEST_CASE("BackendSelector - create_factory vulkan") {
+#if defined(OKN_RENDER_ENABLE_VULKAN)
+    auto factory = BackendSelector::create_factory(Backend::kVulkan);
+    REQUIRE(factory != nullptr);
+    CHECK(factory->backend_type() == Backend::kVulkan);
+
+    auto device = factory->create_device({});
+    REQUIRE(device != nullptr);
+
+    auto queue = factory->create_queue(device.get());
+    REQUIRE(queue != nullptr);
+
+    auto swapchain = factory->create_swapchain(device.get(), queue.get(), {.width = 800, .height = 600});
+    REQUIRE(swapchain != nullptr);
+    CHECK(swapchain->width() == 800);
+    CHECK(swapchain->height() == 600);
+#else
+    auto factory = BackendSelector::create_factory(Backend::kVulkan);
+    CHECK(factory == nullptr);
+#endif
+}
+
+TEST_CASE("BackendSelector - create_factory metal") {
+#if defined(__APPLE__) && defined(OKN_RENDER_ENABLE_METAL)
+    auto factory = BackendSelector::create_factory(Backend::kMetal);
+    REQUIRE(factory != nullptr);
+    CHECK(factory->backend_type() == Backend::kMetal);
+#else
+    auto factory = BackendSelector::create_factory(Backend::kMetal);
+    CHECK(factory == nullptr);
+#endif
+}
+
+TEST_CASE("BackendSelector - create_factory opengl") {
+#if defined(OKN_RENDER_ENABLE_GL)
+    auto factory = BackendSelector::create_factory(Backend::kOpenGL);
+    REQUIRE(factory != nullptr);
+    CHECK(factory->backend_type() == Backend::kOpenGL);
+#else
+    auto factory = BackendSelector::create_factory(Backend::kOpenGL);
+    CHECK(factory == nullptr);
+#endif
+}
+
+TEST_CASE("D3D12BackendFactory - device creation") {
+#ifdef _WIN32
+    D3D12BackendFactory factory;
+    CHECK(factory.backend_type() == Backend::kD3D12);
+
+    BackendCreateInfo info{};
+    info.enable_debug = true;
+    auto device = factory.create_device(info);
+    if (device) {
+        CHECK(device->is_valid());
+        auto queue = factory.create_queue(device.get());
+        if (queue) {
+            queue->wait_idle();
+        }
+    } else {
+        MESSAGE("D3D12 device creation failed (no GPU available) — skipping queue test");
+    }
+#endif
+}
+
+TEST_CASE("VulkanBackendFactory - device creation") {
+#if defined(OKN_RENDER_ENABLE_VULKAN)
+    VulkanBackendFactory factory;
+    CHECK(factory.backend_type() == Backend::kVulkan);
+
+    auto device = factory.create_device({.enable_debug = true});
+    REQUIRE(device != nullptr);
+
+    auto queue = factory.create_queue(device.get());
+    REQUIRE(queue != nullptr);
+#endif
+}
+
+TEST_CASE("NullBackendFactory - full creation chain") {
+    NullBackendFactory factory;
+    CHECK(factory.backend_type() == Backend::kNull);
+
+    auto device = factory.create_device({});
+    REQUIRE(device != nullptr);
+    CHECK(device->is_valid());
+
+    auto queue = factory.create_queue(device.get());
+    REQUIRE(queue != nullptr);
+    queue->execute();
+    queue->wait_idle();
+
+    BackendCreateInfo info{};
+    info.width = 1280;
+    info.height = 720;
+    info.buffer_count = 3;
+    auto swapchain = factory.create_swapchain(device.get(), queue.get(), info);
+    REQUIRE(swapchain != nullptr);
+    CHECK(swapchain->width() == 1280);
+    CHECK(swapchain->height() == 720);
+    CHECK(swapchain->current_back_buffer_index() == 0);
+    swapchain->present();
+}
+
+TEST_CASE("OpenGLBackendFactory - basic operations") {
+    OpenGLBackendFactory factory;
+    CHECK(factory.backend_type() == Backend::kOpenGL);
+
+    auto device = factory.create_device({});
+    REQUIRE(device != nullptr);
+
+    auto queue = factory.create_queue(device.get());
+    REQUIRE(queue != nullptr);
+    queue->execute();
+    queue->wait_idle();
+
+    auto swapchain = factory.create_swapchain(device.get(), queue.get(), {.width = 640, .height = 480});
+    REQUIRE(swapchain != nullptr);
+    swapchain->resize(1024, 768);
+    CHECK(swapchain->width() == 1024);
+    CHECK(swapchain->height() == 768);
+}
+
+TEST_CASE("BackendCreateInfo - default values") {
+    BackendCreateInfo info{};
+    CHECK(info.window_handle == nullptr);
+    CHECK(info.width == 1920);
+    CHECK(info.height == 1080);
+    CHECK(info.buffer_count == 2);
+    CHECK(info.enable_debug == true);
+}
+
+TEST_CASE("BackendCreateInfo - designated initializers") {
+    BackendCreateInfo info{.width = 800, .height = 600, .buffer_count = 3, .enable_debug = false};
+    CHECK(info.width == 800);
+    CHECK(info.height == 600);
+    CHECK(info.buffer_count == 3);
+    CHECK(info.enable_debug == false);
+    CHECK(info.window_handle == nullptr);
+}
+
+} // anonymous namespace
+} // namespace okn::render
