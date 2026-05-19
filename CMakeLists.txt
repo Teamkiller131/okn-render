@@ -30,6 +30,7 @@ file(GLOB_RECURSE ${PROJECT_NAME}_SRC
 
 add_library(${PROJECT_NAME} STATIC ${${PROJECT_NAME}_SRC})
 target_include_directories(${PROJECT_NAME} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(${PROJECT_NAME} PUBLIC okn-core okn-math)
 
 # Compile definitions
 if(OKN_RENDER_ENABLE_D3D12)
@@ -70,6 +71,12 @@ if(OKN_RENDER_ENABLE_MEMORY_HOOKS)
 endif()
 if(OKN_RENDER_ENABLE_CAPTURE)
     target_compile_definitions(${PROJECT_NAME} PUBLIC OKN_RENDER_ENABLE_CAPTURE=1)
+endif()
+
+target_link_libraries(${PROJECT_NAME} PUBLIC okn-core okn-math)
+target_include_directories(${PROJECT_NAME} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../okn-core/include" "${CMAKE_CURRENT_SOURCE_DIR}/../okn-math/include")
+if(MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE /FS)
 endif()
 
 # Samples

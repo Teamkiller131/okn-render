@@ -1,4 +1,2 @@
-﻿// Created by Teamkiller on 2025/12/23.
-//
-
-// queue.cpp
+#include <okn/render/queue/queue.hpp>
+namespace okn::render {}

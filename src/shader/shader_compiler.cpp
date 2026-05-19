@@ -1,4 +1,2 @@
-﻿// Created by Teamkiller on 2025/12/23.
-//
-
-// shader_compiler.cpp
+#include <okn/render/shader/shader_compiler.hpp>
+namespace okn::render {}

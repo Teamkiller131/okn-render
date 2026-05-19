@@ -1,4 +1,2 @@
-﻿// Created by Teamkiller on 2025/12/23.
-//
-
-// bloom.cpp
+#include <okn/render/postfx/bloom.hpp>
+namespace okn::render {}

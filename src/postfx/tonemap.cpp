@@ -1,4 +1,2 @@
-﻿// Created by Teamkiller on 2025/12/23.
-//
-
-// tonemap.cpp
+#include <okn/render/postfx/tonemap.hpp>
+namespace okn::render {}
