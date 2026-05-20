@@ -193,24 +193,28 @@ static void render_scene(HDC dc, int w, int h) {
             px(g_ball_x) + hr - 2, py(g_ball_y) + hr - 2);
     SelectObject(dc, oldb);
     DeleteObject(hb);
-    // Rotation marker: colored quadrant + surface dot
-    float ang = g_ball_angle;
+    // Rotation marker: line from center to surface, dot at surface
+    float ang = -g_ball_angle; // clockwise on screen
     float cs = cosf(ang), sn = sinf(ang);
-    // Colored dot on ball surface
-    int dx = (int)(cs * bpr * 0.85f), dy = (int)(sn * bpr * 0.85f);
-    HBRUSH dot_b = CreateSolidBrush(RGB(255, 255, 60));
-    SelectObject(dc, dot_b);
-    Ellipse(dc, px(g_ball_x)+dx-3, py(g_ball_y)+dy-3, px(g_ball_x)+dx+3, py(g_ball_y)+dy+3);
-    SelectObject(dc, oldb);
-    DeleteObject(dot_b);
-    // Rotation line from center to dot
-    HPEN rl = CreatePen(PS_SOLID, 1, RGB(255, 220, 80));
+    float scx = (float)px(g_ball_x), scy = (float)py(g_ball_y);
+    float spr = (float)bpr;
+    // Rotation line (screen-space)
+    HPEN rl = CreatePen(PS_SOLID, 2, RGB(255, 220, 80));
     SelectObject(dc, rl);
-    MoveToEx(dc, px(g_ball_x), py(g_ball_y), 0);
-    dx = (int)(cs * bpr * 0.95f); dy = (int)(sn * bpr * 0.95f);
-    LineTo(dc, px(g_ball_x)+dx, py(g_ball_y)+dy);
+    int lx = (int)(scx + cs * spr * 0.95f);
+    int ly = (int)(scy + sn * spr * 0.95f);
+    MoveToEx(dc, (int)scx, (int)scy, 0);
+    LineTo(dc, lx, ly);
     SelectObject(dc, oldp);
     DeleteObject(rl);
+    // Colored dot at surface
+    HBRUSH dot_b = CreateSolidBrush(RGB(255, 255, 60));
+    SelectObject(dc, dot_b);
+    int dx2 = (int)(scx + cs * spr * 0.75f);
+    int dy2 = (int)(scy + sn * spr * 0.75f);
+    Ellipse(dc, dx2-4, dy2-4, dx2+4, dy2+4);
+    SelectObject(dc, oldb);
+    DeleteObject(dot_b);
     SelectObject(dc, oldb);
     DeleteObject(bp);
     DeleteObject(bb);
