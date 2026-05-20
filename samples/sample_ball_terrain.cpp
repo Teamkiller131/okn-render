@@ -9,6 +9,7 @@
 #include <okn/physics/dynamics/body.hpp>
 #include <okn/physics/shapes/sphere.hpp>
 #include <okn/physics/shapes/box.hpp>
+#include <okn/physics/shapes/capsule.hpp>
 #include <okn/math/numeric/noise.hpp>
 #include <okn/math/algebra/vec2.hpp>
 
@@ -42,26 +43,23 @@ static void build_terrain_bodies(PhysicsWorld& world,
     for (size_t i = 0; i < pts.size() - 1; i++) {
         float x0 = pts[i].x, y0 = pts[i].y;
         float x1 = pts[i + 1].x, y1 = pts[i + 1].y;
-        float cx = (x0 + x1) * 0.5f;
-        float cy = (y0 + y1) * 0.5f;  // exact surface midpoint, no offset
         float dx = x1 - x0, dy = y1 - y0;
         float len = sqrtf(dx * dx + dy * dy);
-        if (len < 0.01f) continue;
-        // Rotated box: normal matches terrain slope → correct slide physics
+        if (len < 0.001f) continue;
+        // Capsule: rounded ends blend smoothly — no V-gaps like boxes
         float angle = atan2f(dy, dx);
         float half_ang = angle * 0.5f;
         okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
-        // Half-width ~2x segment length → boxes overlap, no gaps
-        // 4x-wide boxes fill V-shaped valley gaps between opposing slopes
-        Vec3 half_ext{len * 2.0f + 1.0f, 0.25f, 1.5f};
-        auto* box = new Box(half_ext);
+        float r = 0.25f;  // capsule radius (ball r=0.35, sits on top)
+        float hh = len * 0.5f;  // half-height = half segment length
+        auto* cap = new Capsule(r, hh);
         RigidBody b;
         b.type = BodyType::kStatic;
-        b.position = {cx, cy, 0.0f};
+        b.position = {x0 + dx * 0.5f, y0 + dy * 0.5f, 0.0f};
         b.rotation = rot;
         b.material.restitution = 0.55f;
         b.material.friction = 0.7f;
-        b.set_shape(box);
+        b.set_shape(cap);
         world.create_body(b);
     }
     // Walls at left/right bounds
@@ -259,7 +257,7 @@ int main() {
     ShowWindow(hwnd, SW_SHOW);
 
     // Generate terrain
-    g_terrain = generate_terrain(-8.0f, 8.0f, 32);
+    g_terrain = generate_terrain(-8.0f, 8.0f, 64);
 
     // Physics world
     PhysicsWorld world;
