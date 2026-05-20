@@ -3,3 +3,8 @@ set(SAMPLES_TARGET okn-render_sample)
 add_executable(${SAMPLES_TARGET} sample_forward.cpp)
 target_link_libraries(${SAMPLES_TARGET} PRIVATE okn-render okn-core okn-math)
 target_compile_features(${SAMPLES_TARGET} PRIVATE cxx_std_23)
+
+set(TERRAIN_TARGET okn-terrain_sample)
+add_executable(${TERRAIN_TARGET} sample_ball_terrain.cpp)
+target_link_libraries(${TERRAIN_TARGET} PRIVATE okn-render okn-physics okn-core okn-math)
+target_compile_features(${TERRAIN_TARGET} PRIVATE cxx_std_23)

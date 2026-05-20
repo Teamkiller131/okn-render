@@ -1,0 +1,337 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <cstdio>
+#include <cmath>
+#include <vector>
+
+#include <okn/physics/world.hpp>
+#include <okn/physics/dynamics/body.hpp>
+#include <okn/physics/shapes/sphere.hpp>
+#include <okn/physics/shapes/box.hpp>
+#include <okn/math/numeric/noise.hpp>
+#include <okn/math/algebra/vec2.hpp>
+
+using namespace okn::physics;
+using okn::math::Vec2;
+
+// ── Terrain: Perlin noise height field ──────────────────────
+struct TerrainPoint { float x, y; };
+
+static std::vector<TerrainPoint> generate_terrain(float x0, float x1, int n) {
+    std::vector<TerrainPoint> pts(n);
+    // Multi-octave Perlin noise for irregular terrain
+    for (int i = 0; i < n; i++) {
+        float t = i / (float)(n - 1);
+        float x = x0 + (x1 - x0) * t;
+        float h = okn::math::perlin_noise(x * 0.35f, 0.0f) * 2.5f
+                + okn::math::perlin_noise(x * 0.7f, 2.0f) * 1.0f
+                + okn::math::perlin_noise(x * 1.5f, 5.0f) * 0.4f;
+        // Slight downward slope, then ramp at edges to keep ball in bounds
+        float ramp = 0.0f;
+        if (x < -6.0f) ramp = (-6.0f - x) * 0.8f;
+        if (x > 6.0f)  ramp = (x - 6.0f) * 0.8f;
+        pts[i] = {x, h - 3.0f + ramp};
+    }
+    return pts;
+}
+
+// ── Build static box segments along terrain ─────────────────
+static void build_terrain_bodies(PhysicsWorld& world,
+                                  const std::vector<TerrainPoint>& pts) {
+    for (size_t i = 0; i < pts.size() - 1; i++) {
+        float x0 = pts[i].x, y0 = pts[i].y;
+        float x1 = pts[i + 1].x, y1 = pts[i + 1].y;
+        float cx = (x0 + x1) * 0.5f;
+        float cy = (y0 + y1) * 0.5f - 0.15f; // sink box slightly into terrain
+        float dx = x1 - x0, dy = y1 - y0;
+        float len = sqrtf(dx * dx + dy * dy);
+        if (len < 0.01f) continue;
+        // Box: half-width = segment half-length, half-height = 0.2
+        Vec3 half_ext{len * 0.5f + 0.02f, 0.2f, 1.0f};
+        auto* box = new Box(half_ext);
+        RigidBody b;
+        b.type = BodyType::kStatic;
+        b.position = {cx, cy, 0.0f};
+        b.set_shape(box);
+        world.create_body(b);
+    }
+    // Walls at left/right bounds
+    auto* wall_l = new Box(Vec3{0.15f, 6.0f, 1.0f});
+    RigidBody wl; wl.type = BodyType::kStatic;
+    wl.position = {-8.0f, -2.5f, 0.0f}; wl.set_shape(wall_l);
+    world.create_body(wl);
+    auto* wall_r = new Box(Vec3{0.15f, 6.0f, 1.0f});
+    RigidBody wr; wr.type = BodyType::kStatic;
+    wr.position = {8.0f, -2.5f, 0.0f}; wr.set_shape(wall_r);
+    world.create_body(wr);
+}
+
+// ── GDI rendering with double buffering ─────────────────────
+static HBITMAP g_backbuf = NULL;
+static int g_bufW = 0, g_bufH = 0;
+static float g_ball_x = 0, g_ball_y = 0;
+static float g_ball_vx = 0, g_ball_vy = 0;
+static std::vector<TerrainPoint> g_terrain;
+
+static auto px(float x) -> LONG { return (LONG)((x + 8.5f) / 17.0f * 1280); }
+static auto py(float y) -> LONG { return (LONG)((6.0f - y) / 12.0f * 720); }
+
+static void draw_arrow(HDC dc, float x, float y, float vx, float vy,
+                       COLORREF color) {
+    float spd = sqrtf(vx * vx + vy * vy);
+    if (spd < 0.05f) return;
+    float ux = vx / spd, uy = vy / spd;
+    float len = spd * 0.3f; // scale for visibility
+    float ex = x + ux * len, ey = y + uy * len;
+    HPEN p = CreatePen(PS_SOLID, 2, color);
+    HPEN oldp = (HPEN)SelectObject(dc, p);
+    MoveToEx(dc, px(x), py(y), 0);
+    LineTo(dc, px(ex), py(ey));
+    // Arrowhead
+    float hx = -uy * 0.2f, hy = ux * 0.2f;
+    LineTo(dc, px(ex - ux * 0.3f + hx), py(ey - uy * 0.3f + hy));
+    MoveToEx(dc, px(ex), py(ey), 0);
+    LineTo(dc, px(ex - ux * 0.3f - hx), py(ey - uy * 0.3f - hy));
+    SelectObject(dc, oldp);
+    DeleteObject(p);
+}
+
+static void render_scene(HDC dc, int w, int h) {
+    (void)w; (void)h;
+    // Sky gradient
+    HBRUSH bg = CreateSolidBrush(RGB(15, 15, 40));
+    RECT cr = {0, 0, w, h};
+    FillRect(dc, &cr, bg);
+    DeleteObject(bg);
+
+    HPEN oldp;
+
+    // Terrain: filled polygon below, line on top
+    if (g_terrain.size() >= 2) {
+        // Terrain fill (dark earth)
+        HPEN tp = CreatePen(PS_SOLID, 1, RGB(60, 45, 30));
+        HBRUSH tb = CreateSolidBrush(RGB(45, 35, 20));
+        oldp = (HPEN)SelectObject(dc, tp);
+        HBRUSH oldb = (HBRUSH)SelectObject(dc, tb);
+        POINT* poly = new POINT[g_terrain.size() + 2];
+        for (size_t i = 0; i < g_terrain.size(); i++) {
+            poly[i] = {px(g_terrain[i].x), py(g_terrain[i].y)};
+        }
+        poly[g_terrain.size()] = {px(g_terrain.back().x), py(-6.0f)};
+        poly[g_terrain.size() + 1] = {px(g_terrain.front().x), py(-6.0f)};
+        Polygon(dc, poly, (int)(g_terrain.size() + 2));
+        delete[] poly;
+        SelectObject(dc, oldp);
+        SelectObject(dc, oldb);
+        DeleteObject(tp);
+        DeleteObject(tb);
+
+        // Terrain surface line
+        HPEN sl = CreatePen(PS_SOLID, 2, RGB(100, 75, 50));
+        oldp = (HPEN)SelectObject(dc, sl);
+        MoveToEx(dc, px(g_terrain[0].x), py(g_terrain[0].y), 0);
+        for (size_t i = 1; i < g_terrain.size(); i++)
+            LineTo(dc, px(g_terrain[i].x), py(g_terrain[i].y));
+        SelectObject(dc, oldp);
+        DeleteObject(sl);
+
+        // Terrain highlight (lighter edge)
+        HPEN hl = CreatePen(PS_SOLID, 1, RGB(140, 115, 80));
+        oldp = (HPEN)SelectObject(dc, hl);
+        MoveToEx(dc, px(g_terrain[0].x), py(g_terrain[0].y) - 1, 0);
+        for (size_t i = 1; i < g_terrain.size(); i++)
+            LineTo(dc, px(g_terrain[i].x), py(g_terrain[i].y) - 1);
+        SelectObject(dc, oldp);
+        DeleteObject(hl);
+    }
+
+    // Velocity arrow
+    draw_arrow(dc, g_ball_x, g_ball_y, g_ball_vx, g_ball_vy, RGB(255, 255, 100));
+
+    // Ball with shadow + main + highlight
+    float br = 0.35f;
+    int bpr = (int)(br / 17.0f * 1280);
+    // Shadow
+    HPEN bps = CreatePen(PS_SOLID, 1, RGB(180, 50, 5));
+    HBRUSH bbs = CreateSolidBrush(RGB(200, 55, 8));
+    oldp = (HPEN)SelectObject(dc, bps);
+    HBRUSH oldb = (HBRUSH)SelectObject(dc, bbs);
+    Ellipse(dc, px(g_ball_x) - bpr + 2, py(g_ball_y) - bpr + 2,
+            px(g_ball_x) + bpr + 2, py(g_ball_y) + bpr + 2);
+    SelectObject(dc, oldp);
+    SelectObject(dc, oldb);
+    DeleteObject(bps);
+    DeleteObject(bbs);
+    // Main ball
+    HPEN bp = CreatePen(PS_SOLID, 2, RGB(255, 140, 20));
+    HBRUSH bb = CreateSolidBrush(RGB(255, 100, 30));
+    oldp = (HPEN)SelectObject(dc, bp);
+    oldb = (HBRUSH)SelectObject(dc, bb);
+    Ellipse(dc, px(g_ball_x) - bpr, py(g_ball_y) - bpr,
+            px(g_ball_x) + bpr, py(g_ball_y) + bpr);
+    // Highlight
+    HBRUSH hb = CreateSolidBrush(RGB(255, 170, 90));
+    SelectObject(dc, hb);
+    int hr = bpr / 2;
+    Ellipse(dc, px(g_ball_x) - hr - 2, py(g_ball_y) - hr - 2,
+            px(g_ball_x) + hr - 2, py(g_ball_y) + hr - 2);
+    SelectObject(dc, oldp);
+    SelectObject(dc, oldb);
+    DeleteObject(bp);
+    DeleteObject(bb);
+    DeleteObject(hb);
+}
+
+// ── Window procedure ────────────────────────────────────────
+static LRESULT CALLBACK wp(HWND hwnd, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_DESTROY:
+        if (g_backbuf) { DeleteObject(g_backbuf); g_backbuf = NULL; }
+        PostQuitMessage(0);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC screen = BeginPaint(hwnd, &ps);
+        RECT cr;
+        GetClientRect(hwnd, &cr);
+        int cw = cr.right - cr.left, ch = cr.bottom - cr.top;
+        if (cw <= 0 || ch <= 0) { EndPaint(hwnd, &ps); return 0; }
+        if (!g_backbuf || cw != g_bufW || ch != g_bufH) {
+            if (g_backbuf) DeleteObject(g_backbuf);
+            HDC tmp = GetDC(hwnd);
+            g_backbuf = CreateCompatibleBitmap(tmp, cw, ch);
+            ReleaseDC(hwnd, tmp);
+            g_bufW = cw; g_bufH = ch;
+        }
+        HDC mem = CreateCompatibleDC(screen);
+        HBITMAP oldBmp = (HBITMAP)SelectObject(mem, g_backbuf);
+        render_scene(mem, cw, ch);
+        BitBlt(screen, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, oldBmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }}
+    return DefWindowProcA(hwnd, m, w, l);
+}
+
+// ── Main ────────────────────────────────────────────────────
+int main() {
+    AllocConsole();
+    FILE* fout = nullptr;
+    freopen_s(&fout, "CONOUT$", "w", stdout);
+    std::printf("=== OKN Irregular Terrain Ball Bounce ===\n");
+    std::printf("  Terrain: Perlin noise (okn::math::perlin_noise)\n");
+    std::printf("  Physics: okn::physics::PhysicsWorld\n");
+    std::printf("  Rendering: GDI double-buffered\n\n");
+
+    // Window
+    WNDCLASSA wc = {};
+    wc.lpfnWndProc = wp;
+    wc.hInstance = GetModuleHandleA(0);
+    wc.lpszClassName = "BALLTERRAIN";
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    RegisterClassA(&wc);
+    HWND hwnd = CreateWindowA("BALLTERRAIN",
+        "OKN | Irregular Terrain Ball Bounce [CLOSE TO EXIT]",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+        1280, 720, 0, 0, wc.hInstance, 0);
+    if (!hwnd) { std::printf("ERR:CreateWindow failed\n"); return 1; }
+    ShowWindow(hwnd, SW_SHOW);
+
+    // Generate terrain
+    g_terrain = generate_terrain(-8.0f, 8.0f, 160);
+
+    // Physics world
+    PhysicsWorld world;
+    world.set_gravity({0.0f, -9.81f, 0.0f});
+
+    // Build terrain bodies
+    build_terrain_bodies(world, g_terrain);
+
+    // Ball
+    Sphere ball_shape(0.35f);
+    RigidBody ball;
+    ball.position = {0.0f, 5.0f, 0.0f};
+    ball.mass = 0.8f;
+    ball.inv_mass = 1.0f / 0.8f;
+    ball.material.restitution = 0.4f;
+    ball.material.friction = 0.6f;
+    ball.set_shape(&ball_shape);
+    u32 ball_id = world.create_body(ball);
+
+    // Main loop
+    MSG msg = {};
+    int frame = 0;
+    auto prev_tick = GetTickCount64();
+    auto fps_clock = GetTickCount64();
+    int fps_frames = 0;
+    float accum = 0.0f;
+
+    std::printf("%6s %8s %8s %8s %8s %8s\n",
+                "Frame", "X", "Y", "Vx", "Vy", "Speed");
+    while (msg.message != WM_QUIT) {
+        while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+
+        // Real-time physics
+        auto now_tick = GetTickCount64();
+        float real_dt = (now_tick - prev_tick) / 1000.0f;
+        prev_tick = now_tick;
+        if (real_dt > 0.05f) real_dt = 0.05f;
+        accum += real_dt;
+        int steps = 0;
+        while (accum >= 0.005f && steps < 10) {
+            accum -= 0.005f;
+            world.step(0.005f);
+            steps++;
+        }
+
+        // Read ball state
+        auto* b = world.get_body(ball_id);
+        if (b) {
+            g_ball_x = b->position.x;
+            g_ball_y = b->position.y;
+            g_ball_vx = b->linear_velocity.x;
+            g_ball_vy = b->linear_velocity.y;
+            // Reset if ball falls off screen or gets stuck
+            if (g_ball_y < -13.0f || g_ball_y > 16.0f) {
+                b->position = {0.0f, 5.0f, 0.0f};
+                b->linear_velocity = {0.2f, 0.0f, 0.0f};
+            }
+        }
+
+        InvalidateRect(hwnd, 0, FALSE);
+
+        // FPS / title
+        fps_frames++;
+        auto t2 = GetTickCount64();
+        if (t2 - fps_clock >= 1000) {
+            float fps = fps_frames / ((t2 - fps_clock) / 1000.0f);
+            float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
+            char tb[256];
+            snprintf(tb, sizeof(tb),
+                     "OKN Terrain | pos=(%+.1f,%+.1f) spd=%.1fm/s | FPS=%.0f",
+                     g_ball_x, g_ball_y, spd, fps);
+            SetWindowTextA(hwnd, tb);
+            fps_clock = t2;
+            fps_frames = 0;
+        }
+
+        if (frame % 60 == 0) {
+            float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
+            std::printf("%6d %8.2f %8.2f %8.2f %8.2f %8.1f\n",
+                        frame, g_ball_x, g_ball_y,
+                        g_ball_vx, g_ball_vy, spd);
+        }
+        frame++;
+    }
+
+    std::printf("\nDone: %d frames\n", frame);
+    return 0;
+}
