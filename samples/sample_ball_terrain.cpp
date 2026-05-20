@@ -16,24 +16,24 @@
 using namespace okn::physics;
 using okn::math::Vec2;
 
-// ── Terrain: Perlin noise height field ──────────────────────
+// ── Terrain: simple slope for rolling observation ────────────
 struct TerrainPoint { float x, y; };
 
-static std::vector<TerrainPoint> generate_terrain(float x0, float x1, int n) {
-    std::vector<TerrainPoint> pts(n);
-    // Multi-octave Perlin noise for irregular terrain
-    for (int i = 0; i < n; i++) {
-        float t = i / (float)(n - 1);
-        float x = x0 + (x1 - x0) * t;
-        float h = okn::math::perlin_noise(x * 0.35f, 0.0f) * 2.5f
-                + okn::math::perlin_noise(x * 0.7f, 2.0f) * 1.0f
-                + okn::math::perlin_noise(x * 1.5f, 5.0f) * 0.4f;
-        // Slight downward slope, then ramp at edges to keep ball in bounds
-        float ramp = 0.0f;
-        if (x < -6.0f) ramp = (-6.0f - x) * 0.8f;
-        if (x > 6.0f)  ramp = (x - 6.0f) * 0.8f;
-        pts[i] = {x, h - 3.0f + ramp};
+static std::vector<TerrainPoint> generate_terrain(float, float, int) {
+    std::vector<TerrainPoint> pts;
+    // Flat ground: x=-7 to x=-1, y=-2.5
+    for (float x = -7.0f; x <= -1.0f; x += 0.2f) pts.push_back({x, -2.5f});
+    // 25° ramp: x=-1 to x=4, rising from -2.5 to +0.33
+    int ramp_n = 25;
+    for (int i = 0; i <= ramp_n; i++) {
+        float t = i / (float)ramp_n;
+        float x = -1.0f + t * 5.0f;
+        float y = -2.5f + t * (5.0f * tanf(25.0f * 3.14159265f / 180.0f));
+        pts.push_back({x, y});
     }
+    // Flat top: x=4 to x=7
+    float top_y = pts.back().y;
+    for (float x = 4.2f; x <= 7.0f; x += 0.2f) pts.push_back({x, top_y});
     return pts;
 }
 
@@ -277,7 +277,7 @@ int main() {
     ShowWindow(hwnd, SW_SHOW);
 
     // Generate terrain
-    g_terrain = generate_terrain(-8.0f, 8.0f, 64);
+    g_terrain = generate_terrain(0, 0, 0); // simple slope, ignores args
 
     // Physics world
     PhysicsWorld world;
@@ -289,7 +289,7 @@ int main() {
     // Ball
     Sphere ball_shape(0.35f);
     RigidBody ball;
-    ball.position = {0.0f, 5.0f, 0.0f};
+    ball.position = {3.0f, 1.5f, 0.0f};  // top of ramp, slight push
     ball.mass = 0.8f;
     ball.inv_mass = 1.0f / 0.8f;
     ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
