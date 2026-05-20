@@ -272,8 +272,10 @@ int main() {
     ball.position = {0.0f, 5.0f, 0.0f};
     ball.mass = 0.8f;
     ball.inv_mass = 1.0f / 0.8f;
+    ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
+    ball.inv_inertia_tensor = {1.0f/ball.inertia_tensor.x, 1.0f/ball.inertia_tensor.y, 1.0f/ball.inertia_tensor.z};
     ball.material.restitution = 0.6f;
-    ball.material.friction = 0.8f;
+    ball.material.friction = 0.5f;  // lower friction = more rolling, less sliding
     ball.set_shape(&ball_shape);
     u32 ball_id = world.create_body(ball);
 
