@@ -86,6 +86,7 @@ static HBITMAP g_backbuf = NULL;
 static int g_bufW = 0, g_bufH = 0;
 static float g_ball_x = 0, g_ball_y = 0;
 static float g_ball_vx = 0, g_ball_vy = 0;
+static float g_ball_angle = 0; // accumulated rotation for visual marker
 static std::vector<TerrainPoint> g_terrain;
 
 static auto px(float x) -> LONG { return (LONG)((x + 8.5f) / 17.0f * 1280); }
@@ -190,7 +191,26 @@ static void render_scene(HDC dc, int w, int h) {
     int hr = bpr / 2;
     Ellipse(dc, px(g_ball_x) - hr - 2, py(g_ball_y) - hr - 2,
             px(g_ball_x) + hr - 2, py(g_ball_y) + hr - 2);
+    SelectObject(dc, oldb);
+    DeleteObject(hb);
+    // Rotation marker: colored quadrant + surface dot
+    float ang = g_ball_angle;
+    float cs = cosf(ang), sn = sinf(ang);
+    // Colored dot on ball surface
+    int dx = (int)(cs * bpr * 0.85f), dy = (int)(sn * bpr * 0.85f);
+    HBRUSH dot_b = CreateSolidBrush(RGB(255, 255, 60));
+    SelectObject(dc, dot_b);
+    Ellipse(dc, px(g_ball_x)+dx-3, py(g_ball_y)+dy-3, px(g_ball_x)+dx+3, py(g_ball_y)+dy+3);
+    SelectObject(dc, oldb);
+    DeleteObject(dot_b);
+    // Rotation line from center to dot
+    HPEN rl = CreatePen(PS_SOLID, 1, RGB(255, 220, 80));
+    SelectObject(dc, rl);
+    MoveToEx(dc, px(g_ball_x), py(g_ball_y), 0);
+    dx = (int)(cs * bpr * 0.95f); dy = (int)(sn * bpr * 0.95f);
+    LineTo(dc, px(g_ball_x)+dx, py(g_ball_y)+dy);
     SelectObject(dc, oldp);
+    DeleteObject(rl);
     SelectObject(dc, oldb);
     DeleteObject(bp);
     DeleteObject(bb);
@@ -315,6 +335,7 @@ int main() {
             g_ball_y = b->position.y;
             g_ball_vx = b->linear_velocity.x;
             g_ball_vy = b->linear_velocity.y;
+            g_ball_angle += b->angular_velocity.z * real_dt;
             // Reset if ball falls off screen or gets stuck
             if (g_ball_y < -6.0f || g_ball_y > 16.0f) {
                 b->position = {0.0f, 5.0f, 0.0f};
