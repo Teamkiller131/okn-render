@@ -43,19 +43,21 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float x0 = pts[i].x, y0 = pts[i].y;
         float x1 = pts[i + 1].x, y1 = pts[i + 1].y;
         float cx = (x0 + x1) * 0.5f;
+        float cy = (y0 + y1) * 0.5f - 0.15f;
         float dx = x1 - x0, dy = y1 - y0;
         float len = sqrtf(dx * dx + dy * dy);
-        if (len < 0.001f) continue;
-        // Flat (unrotated) box at terrain surface height.
-        // Half-width = 4x segment length → massive overlap, zero gaps.
-        // Half-height = 0.4m → thin collision surface at correct position.
-        // Ball (r=0.35m) sits ON TOP of the box, not inside it.
-        float surface_y = std::min(y0, y1);
-        Vec3 half_ext{len * 3.0f + 0.5f, 0.15f, 1.5f};
+        if (len < 0.01f) continue;
+        // Rotated box: normal matches terrain slope → correct slide physics
+        float angle = atan2f(dy, dx);
+        float half_ang = angle * 0.5f;
+        okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
+        // Half-width ~2x segment length → boxes overlap, no gaps
+        Vec3 half_ext{len * 0.5f + 0.65f, 0.2f, 1.5f};
         auto* box = new Box(half_ext);
         RigidBody b;
         b.type = BodyType::kStatic;
-        b.position = {cx, surface_y - 0.4f, 0.0f}; // box top = terrain surface
+        b.position = {cx, cy, 0.0f};
+        b.rotation = rot;
         b.material.restitution = 0.55f;
         b.material.friction = 0.7f;
         b.set_shape(box);
