@@ -33,8 +33,8 @@ static void build_terrain_bodies(PhysicsWorld& world,
     RigidBody g;
     g.type = BodyType::kStatic;
     g.position = {0.0f, -2.8f, 0.0f}; // box top = -2.5 (ground_y)
-    g.material.restitution = 0.55f;
-    g.material.friction = 0.7f;
+    g.material.restitution = 0.7f;
+    g.material.friction = 0.8f;
     g.set_shape(ground);
     world.create_body(g);
     // Walls
@@ -265,15 +265,10 @@ int main() {
     // Ball
     Sphere ball_shape(0.35f);
     RigidBody ball;
-    ball.position = {0.0f, 5.0f, 0.0f};   // drop from height
-    ball.linear_velocity = {1.5f, 0, 0};     // slight rightward push
-    ball.angular_velocity = {0, 0, 8.0f};   // clockwise spin → rolls right after bounce
-    ball.mass = 0.8f;
-    ball.inv_mass = 1.0f / 0.8f;
-    ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
-    ball.inv_inertia_tensor = {1.0f/ball.inertia_tensor.x, 1.0f/ball.inertia_tensor.y, 1.0f/ball.inertia_tensor.z};
-    ball.material.restitution = 0.6f;  // visible bounce
-    ball.material.friction = 0.5f;
+    ball.position = {0.0f, 5.0f, 0.0f};
+    ball.linear_velocity = {-0.3f, 0, 0};   // slight left
+    ball.angular_velocity = {0, 0, 12.0f};  // strong CCW spin → bottom moves right
+    ball.material.restitution = 0.7f;       // good bounce
     ball.material.friction = 0.5f;  // lower friction = more rolling, less sliding
     ball.set_shape(&ball_shape);
     u32 ball_id = world.create_body(ball);
