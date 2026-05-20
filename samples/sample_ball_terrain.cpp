@@ -16,24 +16,12 @@
 using namespace okn::physics;
 using okn::math::Vec2;
 
-// ── Terrain: simple slope for rolling observation ────────────
+// ── Terrain: flat ground for spin-to-roll demo ──────────────
 struct TerrainPoint { float x, y; };
 
 static std::vector<TerrainPoint> generate_terrain(float, float, int) {
     std::vector<TerrainPoint> pts;
-    // Flat ground: x=-7 to x=-1, y=-2.5
-    for (float x = -7.0f; x <= -1.0f; x += 0.2f) pts.push_back({x, -2.5f});
-    // 25° ramp: x=-1 to x=4, rising from -2.5 to +0.33
-    int ramp_n = 25;
-    for (int i = 0; i <= ramp_n; i++) {
-        float t = i / (float)ramp_n;
-        float x = -1.0f + t * 5.0f;
-        float y = -2.5f + t * (5.0f * tanf(25.0f * 3.14159265f / 180.0f));
-        pts.push_back({x, y});
-    }
-    // Flat top: x=4 to x=7
-    float top_y = pts.back().y;
-    for (float x = 4.2f; x <= 7.0f; x += 0.2f) pts.push_back({x, top_y});
+    for (float x = -7.0f; x <= 7.0f; x += 0.15f) pts.push_back({x, -2.5f});
     return pts;
 }
 
@@ -86,6 +74,7 @@ static HBITMAP g_backbuf = NULL;
 static int g_bufW = 0, g_bufH = 0;
 static float g_ball_x = 0, g_ball_y = 0;
 static float g_ball_vx = 0, g_ball_vy = 0;
+static float g_ball_wz = 0; // angular velocity for title
 static float g_ball_angle = 0; // accumulated rotation for visual marker
 static std::vector<TerrainPoint> g_terrain;
 
@@ -293,12 +282,14 @@ int main() {
     // Ball
     Sphere ball_shape(0.35f);
     RigidBody ball;
-    ball.position = {3.0f, 1.5f, 0.0f};  // top of ramp, slight push
+    ball.position = {-2.0f, -2.149f, 0.0f}; // 1mm penetration ensures contact
+    ball.linear_velocity = {0, -0.1f, 0};    // tiny downward push for stable contact
+    ball.angular_velocity = {0, 0, 5.0f};   // moderate spin
     ball.mass = 0.8f;
     ball.inv_mass = 1.0f / 0.8f;
     ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
     ball.inv_inertia_tensor = {1.0f/ball.inertia_tensor.x, 1.0f/ball.inertia_tensor.y, 1.0f/ball.inertia_tensor.z};
-    ball.material.restitution = 0.6f;
+    ball.material.restitution = 0.1f;  // low bounce for clean spin-to-roll
     ball.material.friction = 0.5f;  // lower friction = more rolling, less sliding
     ball.set_shape(&ball_shape);
     u32 ball_id = world.create_body(ball);
@@ -311,8 +302,8 @@ int main() {
     int fps_frames = 0;
     float accum = 0.0f;
 
-    std::printf("%6s %8s %8s %8s %8s %8s\n",
-                "Frame", "X", "Y", "Vx", "Vy", "Speed");
+    std::printf("%6s %8s %8s %8s %8s %8s %8s\n",
+                "Frame", "X", "Y", "Vx", "Vy", "Wz", "Speed");
     while (msg.message != WM_QUIT) {
         while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
@@ -339,6 +330,7 @@ int main() {
             g_ball_y = b->position.y;
             g_ball_vx = b->linear_velocity.x;
             g_ball_vy = b->linear_velocity.y;
+            g_ball_wz = b->angular_velocity.z;
             g_ball_angle += b->angular_velocity.z * real_dt;
             // Reset if ball falls off screen or gets stuck
             if (g_ball_y < -6.0f || g_ball_y > 16.0f) {
@@ -357,8 +349,8 @@ int main() {
             float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
             char tb[256];
             snprintf(tb, sizeof(tb),
-                     "OKN Terrain | pos=(%+.1f,%+.1f) spd=%.1fm/s | FPS=%.0f",
-                     g_ball_x, g_ball_y, spd, fps);
+                     "OKN Flat | pos=(%+.1f,%+.1f) spd=%.1f w=%.0f | FPS=%.0f",
+                     g_ball_x, g_ball_y, spd, g_ball_wz, fps);
             SetWindowTextA(hwnd, tb);
             fps_clock = t2;
             fps_frames = 0;
@@ -366,9 +358,9 @@ int main() {
 
         if (frame % 60 == 0) {
             float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
-            std::printf("%6d %8.2f %8.2f %8.2f %8.2f %8.1f\n",
+            std::printf("%6d %8.2f %8.2f %8.2f %8.2f %8.1f %8.1f\n",
                         frame, g_ball_x, g_ball_y,
-                        g_ball_vx, g_ball_vy, spd);
+                        g_ball_vx, g_ball_vy, g_ball_wz, spd);
         }
         frame++;
     }
