@@ -66,11 +66,19 @@ static void build_terrain_bodies(PhysicsWorld& world,
     auto* wall_l = new Box(Vec3{0.15f, 6.0f, 1.0f});
     RigidBody wl; wl.type = BodyType::kStatic;
     wl.position = {-8.0f, -2.5f, 0.0f}; wl.set_shape(wall_l);
+    wl.material.restitution = 0.4f; wl.material.friction = 0.5f;
     world.create_body(wl);
     auto* wall_r = new Box(Vec3{0.15f, 6.0f, 1.0f});
     RigidBody wr; wr.type = BodyType::kStatic;
     wr.position = {8.0f, -2.5f, 0.0f}; wr.set_shape(wall_r);
+    wr.material.restitution = 0.4f; wr.material.friction = 0.5f;
     world.create_body(wr);
+    // Safety floor: catch ball if it falls through terrain gaps
+    auto* floor = new Box(Vec3{8.5f, 0.3f, 1.5f});
+    RigidBody fl; fl.type = BodyType::kStatic;
+    fl.position = {0.0f, -5.8f, 0.0f}; fl.set_shape(floor);
+    fl.material.restitution = 0.6f; fl.material.friction = 0.5f;
+    world.create_body(fl);
 }
 
 // ── GDI rendering with double buffering ─────────────────────
