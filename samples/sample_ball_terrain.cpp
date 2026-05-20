@@ -28,45 +28,27 @@ static std::vector<TerrainPoint> generate_terrain(float, float, int) {
 // ── Build static box segments along terrain ─────────────────
 static void build_terrain_bodies(PhysicsWorld& world,
                                   const std::vector<TerrainPoint>& pts) {
-    for (size_t i = 0; i < pts.size() - 1; i++) {
-        float x0 = pts[i].x, y0 = pts[i].y;
-        float x1 = pts[i + 1].x, y1 = pts[i + 1].y;
-        float dx = x1 - x0, dy = y1 - y0;
-        float len = sqrtf(dx * dx + dy * dy);
-        if (len < 0.001f) continue;
-        // Capsule: rounded ends blend smoothly — no V-gaps like boxes
-        float angle = atan2f(dy, dx);
-        float half_ang = angle * 0.5f;
-        okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
-        float r = 0.05f;  // thin: ball sits nearly on Perlin curve
-        float hh = len * 0.5f;  // half-height = half segment length
-        auto* cap = new Capsule(r, hh);
-        RigidBody b;
-        b.type = BodyType::kStatic;
-        b.position = {x0 + dx * 0.5f, y0 + dy * 0.5f, 0.0f};
-        b.rotation = rot;
-        b.material.restitution = 0.55f;
-        b.material.friction = 0.7f;
-        b.set_shape(cap);
-        world.create_body(b);
-    }
-    // Walls at left/right bounds
-    auto* wall_l = new Box(Vec3{0.15f, 6.0f, 1.0f});
-    RigidBody wl; wl.type = BodyType::kStatic;
-    wl.position = {-8.0f, -2.5f, 0.0f}; wl.set_shape(wall_l);
-    wl.material.restitution = 0.4f; wl.material.friction = 0.5f;
-    world.create_body(wl);
-    auto* wall_r = new Box(Vec3{0.15f, 6.0f, 1.0f});
-    RigidBody wr; wr.type = BodyType::kStatic;
-    wr.position = {8.0f, -2.5f, 0.0f}; wr.set_shape(wall_r);
-    wr.material.restitution = 0.4f; wr.material.friction = 0.5f;
-    world.create_body(wr);
-    // Safety floor: catch ball if it falls through terrain gaps
-    auto* floor = new Box(Vec3{8.5f, 0.3f, 1.5f});
-    RigidBody fl; fl.type = BodyType::kStatic;
-    fl.position = {0.0f, -5.8f, 0.0f}; fl.set_shape(floor);
-    fl.material.restitution = 0.6f; fl.material.friction = 0.5f;
-    world.create_body(fl);
+    // Single flat box — perfect vertical normals, no curved edges
+    auto* ground = new Box(Vec3{8.0f, 0.3f, 1.5f});
+    RigidBody g;
+    g.type = BodyType::kStatic;
+    g.position = {0.0f, -2.8f, 0.0f}; // box top = -2.5 (ground_y)
+    g.material.restitution = 0.55f;
+    g.material.friction = 0.7f;
+    g.set_shape(ground);
+    world.create_body(g);
+    // Walls
+    auto* wl = new Box(Vec3{0.15f, 6.0f, 1.0f});
+    RigidBody wb; wb.type = BodyType::kStatic;
+    wb.position = {-8.0f, -2.5f, 0.0f}; wb.set_shape(wl);
+    wb.material.restitution = 0.4f; wb.material.friction = 0.5f;
+    world.create_body(wb);
+    auto* wr = new Box(Vec3{0.15f, 6.0f, 1.0f});
+    RigidBody wb2; wb2.type = BodyType::kStatic;
+    wb2.position = {8.0f, -2.5f, 0.0f}; wb2.set_shape(wr);
+    wb2.material.restitution = 0.4f; wb2.material.friction = 0.5f;
+    world.create_body(wb2);
+    (void)pts; // unused in flat scene
 }
 
 // ── GDI rendering with double buffering ─────────────────────
@@ -282,7 +264,7 @@ int main() {
     // Ball
     Sphere ball_shape(0.35f);
     RigidBody ball;
-    ball.position = {-2.0f, -2.149f, 0.0f}; // 1mm penetration ensures contact
+    ball.position = {-2.0f, -2.149f, 0.0f}; // 1mm below box top = contact
     ball.linear_velocity = {0, -0.1f, 0};    // tiny downward push for stable contact
     ball.angular_velocity = {0, 0, 5.0f};   // moderate spin
     ball.mass = 0.8f;
