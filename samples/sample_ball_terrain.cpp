@@ -51,7 +51,9 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float angle = atan2f(dy, dx);
         float half_ang = angle * 0.5f;
         okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
-        Vec3 half_ext{len * 0.5f + 0.05f, 0.55f, 1.5f};
+        // Box covers 2x segment length — adjacent boxes overlap ~0.5m,
+        // no gap large enough for the ball (diameter 0.7m) to slip through
+        Vec3 half_ext{len * 1.0f + 0.3f, 0.55f, 1.5f};
         auto* box = new Box(half_ext);
         RigidBody b;
         b.type = BodyType::kStatic;
@@ -257,7 +259,7 @@ int main() {
     ShowWindow(hwnd, SW_SHOW);
 
     // Generate terrain
-    g_terrain = generate_terrain(-8.0f, 8.0f, 80);
+    g_terrain = generate_terrain(-8.0f, 8.0f, 64);
 
     // Physics world
     PhysicsWorld world;
