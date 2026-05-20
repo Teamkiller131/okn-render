@@ -50,7 +50,7 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float angle = atan2f(dy, dx);
         float half_ang = angle * 0.5f;
         okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
-        float r = 0.25f;  // capsule radius (ball r=0.35, sits on top)
+        float r = 0.05f;  // thin: ball sits nearly on Perlin curve
         float hh = len * 0.5f;  // half-height = half segment length
         auto* cap = new Capsule(r, hh);
         RigidBody b;
