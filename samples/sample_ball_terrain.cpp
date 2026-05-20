@@ -302,8 +302,8 @@ int main() {
     int fps_frames = 0;
     float accum = 0.0f;
 
-    std::printf("%6s %8s %8s %8s %8s %8s %8s\n",
-                "Frame", "X", "Y", "Vx", "Vy", "Wz", "Speed");
+    std::printf("%6s %8s %8s %8s %8s %8s %8s %8s\n",
+                "Frame", "X", "Y", "Vx", "Vy", "Wz", "Spd", "E");
     while (msg.message != WM_QUIT) {
         while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
@@ -349,8 +349,8 @@ int main() {
             float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
             char tb[256];
             snprintf(tb, sizeof(tb),
-                     "OKN Flat | pos=(%+.1f,%+.1f) spd=%.1f w=%.0f | FPS=%.0f",
-                     g_ball_x, g_ball_y, spd, g_ball_wz, fps);
+                     "OKN Flat | spd=%.1f w=%.0f E=%.0fJ | FPS=%.0f",
+                     spd, g_ball_wz, world.compute_energy(), fps);
             SetWindowTextA(hwnd, tb);
             fps_clock = t2;
             fps_frames = 0;
@@ -358,9 +358,9 @@ int main() {
 
         if (frame % 60 == 0) {
             float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
-            std::printf("%6d %8.2f %8.2f %8.2f %8.2f %8.1f %8.1f\n",
+            std::printf("%6d %8.2f %8.2f %8.2f %8.2f %8.1f %8.1f %8.1f\n",
                         frame, g_ball_x, g_ball_y,
-                        g_ball_vx, g_ball_vy, g_ball_wz, spd);
+                        g_ball_vx, g_ball_vy, g_ball_wz, spd, world.compute_energy());
         }
         frame++;
     }
