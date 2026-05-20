@@ -50,8 +50,8 @@ static void build_terrain_bodies(PhysicsWorld& world,
         // Half-width = 4x segment length → massive overlap, zero gaps.
         // Half-height = 0.4m → thin collision surface at correct position.
         // Ball (r=0.35m) sits ON TOP of the box, not inside it.
-        float surface_y = std::min(y0, y1); // use lower terrain point as box top
-        Vec3 half_ext{len * 3.0f + 0.5f, 0.4f, 1.5f};
+        float surface_y = std::min(y0, y1);
+        Vec3 half_ext{len * 3.0f + 0.5f, 0.15f, 1.5f};
         auto* box = new Box(half_ext);
         RigidBody b;
         b.type = BodyType::kStatic;
