@@ -43,7 +43,7 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float x0 = pts[i].x, y0 = pts[i].y;
         float x1 = pts[i + 1].x, y1 = pts[i + 1].y;
         float cx = (x0 + x1) * 0.5f;
-        float cy = (y0 + y1) * 0.5f - 0.15f;
+        float cy = (y0 + y1) * 0.5f;  // exact surface midpoint, no offset
         float dx = x1 - x0, dy = y1 - y0;
         float len = sqrtf(dx * dx + dy * dy);
         if (len < 0.01f) continue;
@@ -52,7 +52,8 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float half_ang = angle * 0.5f;
         okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
         // Half-width ~2x segment length → boxes overlap, no gaps
-        Vec3 half_ext{len * 0.5f + 0.65f, 0.2f, 1.5f};
+        // 4x-wide boxes fill V-shaped valley gaps between opposing slopes
+        Vec3 half_ext{len * 2.0f + 1.0f, 0.25f, 1.5f};
         auto* box = new Box(half_ext);
         RigidBody b;
         b.type = BodyType::kStatic;
@@ -258,7 +259,7 @@ int main() {
     ShowWindow(hwnd, SW_SHOW);
 
     // Generate terrain
-    g_terrain = generate_terrain(-8.0f, 8.0f, 64);
+    g_terrain = generate_terrain(-8.0f, 8.0f, 32);
 
     // Physics world
     PhysicsWorld world;
