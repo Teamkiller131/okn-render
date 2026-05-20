@@ -58,6 +58,7 @@ static float g_ball_x = 0, g_ball_y = 0;
 static float g_ball_vx = 0, g_ball_vy = 0;
 static float g_ball_wz = 0; // angular velocity for title
 static float g_ball_angle = 0; // accumulated rotation for visual marker
+static float g_energy_ke_t = 0, g_energy_ke_r = 0, g_energy_pe = 0; // energy components
 static std::vector<TerrainPoint> g_terrain;
 
 static auto px(float x) -> LONG { return (LONG)((x + 8.5f) / 17.0f * 1280); }
@@ -264,14 +265,15 @@ int main() {
     // Ball
     Sphere ball_shape(0.35f);
     RigidBody ball;
-    ball.position = {-2.0f, -2.149f, 0.0f}; // 1mm below box top = contact
-    ball.linear_velocity = {0, -0.1f, 0};    // tiny downward push for stable contact
-    ball.angular_velocity = {0, 0, 5.0f};   // moderate spin
+    ball.position = {0.0f, 5.0f, 0.0f};   // drop from height
+    ball.linear_velocity = {1.5f, 0, 0};     // slight rightward push
+    ball.angular_velocity = {0, 0, 8.0f};   // clockwise spin → rolls right after bounce
     ball.mass = 0.8f;
     ball.inv_mass = 1.0f / 0.8f;
     ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
     ball.inv_inertia_tensor = {1.0f/ball.inertia_tensor.x, 1.0f/ball.inertia_tensor.y, 1.0f/ball.inertia_tensor.z};
-    ball.material.restitution = 0.1f;  // low bounce for clean spin-to-roll
+    ball.material.restitution = 0.6f;  // visible bounce
+    ball.material.friction = 0.5f;
     ball.material.friction = 0.5f;  // lower friction = more rolling, less sliding
     ball.set_shape(&ball_shape);
     u32 ball_id = world.create_body(ball);
@@ -305,7 +307,7 @@ int main() {
             steps++;
         }
 
-        // Read ball state
+        // Read ball state + compute component energies
         auto* b = world.get_body(ball_id);
         if (b) {
             g_ball_x = b->position.x;
@@ -314,6 +316,12 @@ int main() {
             g_ball_vy = b->linear_velocity.y;
             g_ball_wz = b->angular_velocity.z;
             g_ball_angle += b->angular_velocity.z * real_dt;
+            // Energy components
+            Vec3 v = b->linear_velocity, w = b->angular_velocity;
+            float ke_t = 0.5f * b->mass * (v.x*v.x + v.y*v.y + v.z*v.z);
+            float ke_r = 0.5f * (b->inertia_tensor.x*w.x*w.x + b->inertia_tensor.y*w.y*w.y + b->inertia_tensor.z*w.z*w.z);
+            float pe = b->mass * 9.81f * b->position.y;
+            g_energy_ke_t = ke_t; g_energy_ke_r = ke_r; g_energy_pe = pe;
             // Reset if ball falls off screen or gets stuck
             if (g_ball_y < -6.0f || g_ball_y > 16.0f) {
                 b->position = {0.0f, 5.0f, 0.0f};
@@ -331,8 +339,10 @@ int main() {
             float spd = sqrtf(g_ball_vx * g_ball_vx + g_ball_vy * g_ball_vy);
             char tb[256];
             snprintf(tb, sizeof(tb),
-                     "OKN Flat | spd=%.1f w=%.0f E=%.0fJ | FPS=%.0f",
-                     spd, g_ball_wz, world.compute_energy(), fps);
+                     "OKN Flat | spd=%.1f w=%.0f | KEt=%.0f KEr=%.1f PE=%.0f Sum=%.0f | FPS=%.0f",
+                     spd, g_ball_wz,
+                     g_energy_ke_t, g_energy_ke_r, g_energy_pe,
+                     g_energy_ke_t+g_energy_ke_r+g_energy_pe, fps);
             SetWindowTextA(hwnd, tb);
             fps_clock = t2;
             fps_frames = 0;
