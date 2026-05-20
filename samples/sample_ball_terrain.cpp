@@ -51,12 +51,14 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float angle = atan2f(dy, dx);
         float half_ang = angle * 0.5f;
         okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
-        Vec3 half_ext{len * 0.5f + 0.02f, 0.25f, 1.0f};
+        Vec3 half_ext{len * 0.5f + 0.05f, 0.55f, 1.5f};
         auto* box = new Box(half_ext);
         RigidBody b;
         b.type = BodyType::kStatic;
         b.position = {cx, cy, 0.0f};
         b.rotation = rot;
+        b.material.restitution = 0.55f;
+        b.material.friction = 0.7f;
         b.set_shape(box);
         world.create_body(b);
     }
@@ -247,7 +249,7 @@ int main() {
     ShowWindow(hwnd, SW_SHOW);
 
     // Generate terrain
-    g_terrain = generate_terrain(-8.0f, 8.0f, 160);
+    g_terrain = generate_terrain(-8.0f, 8.0f, 80);
 
     // Physics world
     PhysicsWorld world;
@@ -262,8 +264,8 @@ int main() {
     ball.position = {0.0f, 5.0f, 0.0f};
     ball.mass = 0.8f;
     ball.inv_mass = 1.0f / 0.8f;
-    ball.material.restitution = 0.4f;
-    ball.material.friction = 0.6f;
+    ball.material.restitution = 0.6f;
+    ball.material.friction = 0.8f;
     ball.set_shape(&ball_shape);
     u32 ball_id = world.create_body(ball);
 
@@ -304,7 +306,7 @@ int main() {
             g_ball_vx = b->linear_velocity.x;
             g_ball_vy = b->linear_velocity.y;
             // Reset if ball falls off screen or gets stuck
-            if (g_ball_y < -13.0f || g_ball_y > 16.0f) {
+            if (g_ball_y < -6.0f || g_ball_y > 16.0f) {
                 b->position = {0.0f, 5.0f, 0.0f};
                 b->linear_velocity = {0.2f, 0.0f, 0.0f};
             }
