@@ -43,16 +43,20 @@ static void build_terrain_bodies(PhysicsWorld& world,
         float x0 = pts[i].x, y0 = pts[i].y;
         float x1 = pts[i + 1].x, y1 = pts[i + 1].y;
         float cx = (x0 + x1) * 0.5f;
-        float cy = (y0 + y1) * 0.5f - 0.15f; // sink box slightly into terrain
+        float cy = (y0 + y1) * 0.5f - 0.15f;
         float dx = x1 - x0, dy = y1 - y0;
         float len = sqrtf(dx * dx + dy * dy);
         if (len < 0.01f) continue;
-        // Box: half-width = segment half-length, half-height = 0.2
-        Vec3 half_ext{len * 0.5f + 0.02f, 0.2f, 1.0f};
+        // Box oriented to terrain slope
+        float angle = atan2f(dy, dx);
+        float half_ang = angle * 0.5f;
+        okn::math::Quat rot(0, 0, sinf(half_ang), cosf(half_ang));
+        Vec3 half_ext{len * 0.5f + 0.02f, 0.25f, 1.0f};
         auto* box = new Box(half_ext);
         RigidBody b;
         b.type = BodyType::kStatic;
         b.position = {cx, cy, 0.0f};
+        b.rotation = rot;
         b.set_shape(box);
         world.create_body(b);
     }
