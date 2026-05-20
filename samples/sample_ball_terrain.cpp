@@ -267,7 +267,7 @@ int main() {
     RigidBody ball;
     ball.position = {0.0f, 5.0f, 0.0f};
     ball.linear_velocity = {-0.3f, 0, 0};   // slight left
-    ball.angular_velocity = {0, 0, 12.0f};  // strong CCW spin → bottom moves right
+    ball.angular_velocity = {0, 0, -12.0f}; // clockwise spin → bottom moves left
     ball.material.restitution = 0.7f;       // good bounce
     ball.material.friction = 0.5f;  // lower friction = more rolling, less sliding
     ball.set_shape(&ball_shape);
