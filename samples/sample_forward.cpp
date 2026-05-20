@@ -71,11 +71,11 @@ int main(){
     ShowWindow(hwnd,SW_SHOW);
     // Physics state
     float ax=0, ay=3.2f;          // anchor
-    float bx=2.5f, by=0.0f;       // ball position (start offset for swing)
-    float vx=0, vy=0;              // ball velocity
-    float rest_len=2.0f;           // spring natural length
-    float stiffness=120;           // N/m
-    float damping=1.5f;            // velocity damping
+    float bx=3.0f, by=1.5f;       // ball position (start offset for visible swing)
+    float vx=0, vy=-3.0f;         // ball velocity (gentle push to start swing)
+    float rest_len=1.8f;           // spring natural length
+    float stiffness=140;           // N/m
+    float damping=0.25f;           // velocity damping (light: ~78% vel retained per sec)
     float ball_r=0.45f;           // ball radius
     float ground=-2.5f;           // ground level
     float ball_mass=0.5f;         // kg (for energy calc)
