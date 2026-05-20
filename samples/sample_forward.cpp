@@ -140,7 +140,7 @@ int main(){
     float bx=2.0f,by=1.0f;       // ball start
     float vx=1.0f,vy=-2.0f;      // initial velocity (right + down = nice arc)
     float rest_len=2.5f;          // spring natural length
-    float stiffness=80.0f;       // N/m (stiffer, faster bounce)
+    float stiffness=20.0f;       // N/m (soft: 0.49m stretch at equilibrium)
     float damping=0.05f;         // very light (95% vel/sec retained)
     float ball_r=0.5f, ground=-2.5f, ball_mass=1.0f;
     MSG msg={};int f=0;
