@@ -10,6 +10,7 @@
 #include <okn/physics/shapes/sphere.hpp>
 #include <okn/physics/shapes/box.hpp>
 #include <okn/physics/shapes/capsule.hpp>
+#include <okn/physics/shapes/hull.hpp>
 #include <okn/math/numeric/noise.hpp>
 #include <okn/math/algebra/vec2.hpp>
 
@@ -136,61 +137,33 @@ static void render_scene(HDC dc, int w, int h) {
     // Velocity arrow
     draw_arrow(dc, g_ball_x, g_ball_y, g_ball_vx, g_ball_vy, RGB(255, 255, 100));
 
-    // Ball with shadow + main + highlight
-    float br = 0.35f;
-    int bpr = (int)(br / 17.0f * 1280);
-    // Shadow
-    HPEN bps = CreatePen(PS_SOLID, 1, RGB(180, 50, 5));
-    HBRUSH bbs = CreateSolidBrush(RGB(200, 55, 8));
-    oldp = (HPEN)SelectObject(dc, bps);
-    HBRUSH oldb = (HBRUSH)SelectObject(dc, bbs);
-    Ellipse(dc, px(g_ball_x) - bpr + 2, py(g_ball_y) - bpr + 2,
-            px(g_ball_x) + bpr + 2, py(g_ball_y) + bpr + 2);
-    SelectObject(dc, oldp);
-    SelectObject(dc, oldb);
-    DeleteObject(bps);
-    DeleteObject(bbs);
-    // Main ball
+    // 16-gon ball (polygon with rotation)
     HPEN bp = CreatePen(PS_SOLID, 2, RGB(255, 140, 20));
     HBRUSH bb = CreateSolidBrush(RGB(255, 100, 30));
     oldp = (HPEN)SelectObject(dc, bp);
-    oldb = (HBRUSH)SelectObject(dc, bb);
-    Ellipse(dc, px(g_ball_x) - bpr, py(g_ball_y) - bpr,
-            px(g_ball_x) + bpr, py(g_ball_y) + bpr);
-    // Highlight
-    HBRUSH hb = CreateSolidBrush(RGB(255, 170, 90));
-    SelectObject(dc, hb);
-    int hr = bpr / 2;
-    Ellipse(dc, px(g_ball_x) - hr - 2, py(g_ball_y) - hr - 2,
-            px(g_ball_x) + hr - 2, py(g_ball_y) + hr - 2);
-    SelectObject(dc, oldb);
-    DeleteObject(hb);
-    // Rotation marker: line from center to surface, dot at surface
-    float ang = -g_ball_angle; // clockwise on screen
-    float cs = cosf(ang), sn = sinf(ang);
+    HBRUSH oldb = (HBRUSH)SelectObject(dc, bb);
+    // Draw 16-gon polygon rotated by g_ball_angle
     float scx = (float)px(g_ball_x), scy = (float)py(g_ball_y);
-    float spr = (float)bpr;
-    // Rotation line (screen-space)
-    HPEN rl = CreatePen(PS_SOLID, 2, RGB(255, 220, 80));
-    SelectObject(dc, rl);
-    int lx = (int)(scx + cs * spr * 0.95f);
-    int ly = (int)(scy + sn * spr * 0.95f);
-    MoveToEx(dc, (int)scx, (int)scy, 0);
-    LineTo(dc, lx, ly);
+    float spr = (float)(0.35f / 17.0f * 1280); // 0.35m radius in screen pixels
+    POINT poly[16];
+    for (int i = 0; i < 16; i++) {
+        float a = i * 2.0f * 3.14159265f / 16.0f + g_ball_angle;
+        poly[i] = {(int)(scx + cosf(a) * spr), (int)(scy - sinf(a) * spr)};
+    }
+    Polygon(dc, poly, 16);
+    // Highlight edge
+    HPEN hl = CreatePen(PS_SOLID, 1, RGB(255, 200, 80));
+    SelectObject(dc, hl);
+    for (int i = 0; i < 16; i++) {
+        int j = (i + 1) % 16;
+        MoveToEx(dc, poly[i].x, poly[i].y, 0);
+        LineTo(dc, poly[j].x, poly[j].y);
+    }
     SelectObject(dc, oldp);
-    DeleteObject(rl);
-    // Colored dot at surface
-    HBRUSH dot_b = CreateSolidBrush(RGB(255, 255, 60));
-    SelectObject(dc, dot_b);
-    int dx2 = (int)(scx + cs * spr * 0.75f);
-    int dy2 = (int)(scy + sn * spr * 0.75f);
-    Ellipse(dc, dx2-4, dy2-4, dx2+4, dy2+4);
-    SelectObject(dc, oldb);
-    DeleteObject(dot_b);
     SelectObject(dc, oldb);
     DeleteObject(bp);
     DeleteObject(bb);
-    DeleteObject(hb);
+    DeleteObject(hl);
 }
 
 // ── Window procedure ────────────────────────────────────────
@@ -262,14 +235,23 @@ int main() {
     // Build terrain bodies
     build_terrain_bodies(world, g_terrain);
 
-    // Ball
-    Sphere ball_shape(0.35f);
+    // 16-gon (Hull) ball — test polygon collision + inertia
+    std::vector<Vec3> hull_pts;
+    for (int i = 0; i < 16; i++) {
+        float a = i * 2.0f * 3.14159265f / 16.0f;
+        hull_pts.push_back({0.35f * cosf(a), 0.35f * sinf(a), 0.0f});
+    }
+    Hull ball_shape(std::move(hull_pts));
     RigidBody ball;
     ball.position = {0.0f, 5.0f, 0.0f};
     ball.linear_velocity = {-0.3f, 0, 0};   // slight left
-    ball.angular_velocity = {0, 0, -12.0f}; // clockwise spin → bottom moves left
-    ball.material.restitution = 0.7f;       // good bounce
-    ball.material.friction = 0.5f;  // lower friction = more rolling, less sliding
+    ball.angular_velocity = {0, 0, -12.0f}; // clockwise spin
+    ball.mass = 0.8f;
+    ball.inv_mass = 1.0f / 0.8f;
+    ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
+    ball.inv_inertia_tensor = {1.0f/ball.inertia_tensor.x, 1.0f/ball.inertia_tensor.y, 1.0f/ball.inertia_tensor.z};
+    ball.material.restitution = 0.7f;
+    ball.material.friction = 0.5f;
     ball.set_shape(&ball_shape);
     u32 ball_id = world.create_body(ball);
 
