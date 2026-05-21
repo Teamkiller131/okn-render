@@ -106,20 +106,8 @@ static void build_scene(PhysicsWorld& world) {
     auto* ground = new Box({8,0.3f,1});
     RigidBody gb; gb.type=BodyType::kStatic; gb.position={0,-3.5f,0};
     gb.material.restitution=0.6f; gb.set_shape(ground);
-    world.create_body(gb);
-    g_boxes.push_back(std::make_pair(Vec3{0,-3.5f,0}, 0.3f));
-
-    // Left wall
-    auto* wl = new Box({0.2f,3,1});
-    RigidBody wb; wb.type=BodyType::kStatic; wb.position={-5.5f,-1,0};
-    wb.material.restitution=0.4f; wb.set_shape(wl);
-    world.create_body(wb);
-
-    // Right wall
-    auto* wr = new Box({0.2f,3,1});
-    RigidBody wb2; wb2.type=BodyType::kStatic; wb2.position={5.5f,-1,0};
-    wb2.material.restitution=0.4f; wb2.set_shape(wr);
-    world.create_body(wb2);
+    u32 gid = world.create_body(gb);
+    std::printf("Ground: id=%u\n", gid);
 
     // Falling boxes in a tower
     for (int y = 0; y < 5; y++) {
@@ -128,14 +116,59 @@ static void build_scene(PhysicsWorld& world) {
             RigidBody rb;
             rb.position = {-2.0f + (float)x * 0.85f, 3.0f - (float)y * 0.9f, 0};
             rb.mass = 0.5f; rb.inv_mass = 2.0f;
-            rb.material.restitution = 0.3f;
-            rb.material.friction = 0.6f;
+            rb.material.restitution = 0.3f; rb.material.friction = 0.6f;
             rb.inertia_tensor = b->inertia_tensor(0.5f);
             rb.inv_inertia_tensor = {1/rb.inertia_tensor.x, 1/rb.inertia_tensor.y, 1/rb.inertia_tensor.z};
+            rb.angular_velocity = {0,0,(float)(rand()%10-5)*0.5f};
             rb.set_shape(b);
             u32 id = world.create_body(rb);
             g_body_ids.push_back(id);
         }
+    }
+    std::printf("Box tower: %zu bodies\n", g_body_ids.size());
+
+    // Chain: 5 balls connected by distance joints
+    auto* anchor_shape = new Box({0.3f,0.3f,0.3f});
+    RigidBody anchor; anchor.type=BodyType::kStatic;
+    anchor.position={2,3,0}; anchor.set_shape(anchor_shape);
+    u32 anchor_id = world.create_body(anchor);
+    std::printf("Chain anchor: id=%u\n", anchor_id);
+
+    u32 prev_id = anchor_id;
+    for (int i = 0; i < 5; i++) {
+        auto* s = new Sphere(0.25f);
+        RigidBody sb;
+        sb.position = {2.0f + (float)i*0.6f, 2.5f - (float)i*0.6f, 0};
+        sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
+        sb.material.restitution = 0.4f;
+        sb.inertia_tensor = s->inertia_tensor(0.3f);
+        sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
+        sb.set_shape(s);
+        u32 sid = world.create_body(sb);
+        g_body_ids.push_back(sid);
+
+        JointDesc jd; jd.body_a=prev_id; jd.body_b=sid;
+        jd.type=JointType::kDistance; jd.min_limit=0.6f;
+        auto* j = world.create_joint(jd);
+        g_joint_ptrs.push_back(j);
+        prev_id = sid;
+    }
+    std::printf("Chain: %zu balls, %zu joints\n", g_joint_ptrs.size()+1, g_joint_ptrs.size());
+
+    // Drop ball with CCD
+    auto* ball = new Sphere(0.3f);
+    RigidBody bb;
+    bb.position = {-4,6,0};
+    bb.mass = 0.8f; bb.inv_mass = 1.25f;
+    bb.material.restitution = 0.7f; bb.ccd_enabled = true;
+    bb.inertia_tensor = ball->inertia_tensor(0.8f);
+    bb.inv_inertia_tensor = {1/bb.inertia_tensor.x,1/bb.inertia_tensor.y,1/bb.inertia_tensor.z};
+    bb.set_shape(ball);
+    u32 bid = world.create_body(bb);
+    g_body_ids.push_back(bid);
+    std::printf("CCD ball: id=%u\n", bid);
+    std::printf("=== Scene ready: %zu bodies ===\n\n", world.body_count());
+}
     }
 
     // Chain: 5 balls connected by distance joints
@@ -229,6 +262,29 @@ int main() {
         float acc=0; while(acc<dt){world.step(0.005f);acc+=0.005f;}
         collect(world);
         InvalidateRect(hwnd,0,FALSE);
+        if (++f == 1) {
+            std::printf("\n=== Frame 1 diagnostic ===\n");
+            for (u32 i=0;i<25;i++){
+                auto*body=world.get_body(i);
+                if(!body||!body->get_shape())continue;
+                auto p=body->position; auto v=body->linear_velocity; auto w=body->angular_velocity;
+                float ke_t=0.5f*body->mass*(v.x*v.x+v.y*v.y+v.z*v.z);
+                float ke_r=0.5f*(body->inertia_tensor.x*w.x*w.x+body->inertia_tensor.y*w.y*w.y+body->inertia_tensor.z*w.z*w.z);
+                std::printf("  B%2u pos(%+.1f,%+.1f) v(%+.1f,%+.1f) w(%+.1f) KEt=%.1f KEr=%.1f\n",
+                    i,p.x,p.y,v.x,v.y,w.z,ke_t,ke_r);
+            }
+            std::printf("  Joints: %zu\n", g_joint_ptrs.size());
+            for(size_t ji=0;ji<g_joint_ptrs.size();ji++){
+                auto* j=g_joint_ptrs[ji];
+                auto*a=world.get_body(j->body_a());auto*b=world.get_body(j->body_b());
+                if(a&&b){Vec3 d={b->position.x-a->position.x,b->position.y-a->position.y,b->position.z-a->position.z};
+                float dist=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
+                std::printf("  J%zu: %u->%u dist=%.2f\n",ji,j->body_a(),j->body_b(),dist);}
+                else std::printf("  J%zu: INVALID\n",ji);
+            }
+            float tot=world.compute_energy();
+            std::printf("  Energy=%.1f (nan=%d)\n",tot,std::isnan(tot));
+        }
         if(++f%60==0) std::printf("F%6d E=%.0fJ bodies=%zu\n",f,world.compute_energy(),world.body_count());
     }
     std::printf("Done: %d frames\n",f);
