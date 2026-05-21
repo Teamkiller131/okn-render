@@ -130,8 +130,32 @@ static void build_scene(PhysicsWorld& world) {
     }
     fprintf(log,"Box tower: %zu bodies (ids 1-%zu)\n", g_body_ids.size(), g_body_ids.size());
 
-    // Chain temporarily removed — body destruction bug WIP
+    // Chain: anchor + 5 balls with distance joints
     g_joint_ptrs.clear();
+    auto* anchor_s = new Sphere(0.15f);
+    RigidBody anchor; anchor.type=BodyType::kStatic;
+    anchor.position={2,3,0}; anchor.set_shape(anchor_s);
+    u32 anchor_id = world.create_body(anchor);
+    u32 prev_id = anchor_id;
+    for (int i = 0; i < 5; i++) {
+        auto* s = new Sphere(0.25f);
+        RigidBody sb;
+        sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0};
+        sb.linear_velocity = {(float)(rand()%10-5)*0.05f, 0, 0};
+        sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
+        sb.material.restitution = 0.4f;
+        sb.inertia_tensor = s->inertia_tensor(0.3f);
+        sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
+        sb.set_shape(s);
+        u32 sid = world.create_body(sb);
+        g_body_ids.push_back(sid);
+        JointDesc jd; jd.body_a=prev_id; jd.body_b=sid;
+        jd.type=JointType::kDistance; jd.min_limit = 0.7f;
+        auto* j = world.create_joint(jd);
+        g_joint_ptrs.push_back(j);
+        prev_id = sid;
+    }
+    fprintf(log,"Chain: anchor=%u, %zu balls\n", anchor_id, g_joint_ptrs.size());
 
     // Drop ball with CCD
 
