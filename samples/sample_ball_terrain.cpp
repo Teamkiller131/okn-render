@@ -244,8 +244,8 @@ int main() {
     Hull ball_shape(std::move(hull_pts));
     RigidBody ball;
     ball.position = {0.0f, 5.0f, 0.0f};
-    ball.linear_velocity = {-0.3f, 0, 0};   // slight left
-    ball.angular_velocity = {0, 0, -12.0f}; // clockwise spin
+    ball.linear_velocity = {0, 0, 0};     // drop straight down
+    ball.angular_velocity = {0, 0, -5.0f}; // moderate clockwise spin
     ball.mass = 0.8f;
     ball.inv_mass = 1.0f / 0.8f;
     ball.inertia_tensor = ball_shape.inertia_tensor(0.8f);
