@@ -105,7 +105,7 @@ static std::vector<Joint*> g_joint_ptrs;
 static void build_scene(PhysicsWorld& world) {
     FILE* log = fopen( "C:\\Temp\\phys_debug.log", "w");
     // Ground
-    auto* ground = new Box({8, 10.0f, 1}); // thick: prevents tunneling at any speed
+    auto* ground = new Box({8, 0.5f, 1}); // thin — CCD handles tunneling
     RigidBody gb; gb.type=BodyType::kStatic; gb.position={0,-3.5f,0};
     gb.material.restitution=0.6f; gb.set_shape(ground);
     u32 gid = world.create_body(gb);
@@ -129,8 +129,39 @@ static void build_scene(PhysicsWorld& world) {
     }
     fprintf(log,"Box tower: %zu bodies (ids 1-%zu)\n", g_body_ids.size(), g_body_ids.size());
 
-    // Chain disabled — joint stability WIP
-    g_joint_ptrs.clear();
+    // Walls
+    auto* wl = new Box({0.2f,3,1});
+    RigidBody wb; wb.type=BodyType::kStatic; wb.position={-5.5f,-1,0};
+    wb.material.restitution=0.4f; wb.set_shape(wl);
+    world.create_body(wb);
+    auto* wr = new Box({0.2f,3,1});
+    RigidBody wb2; wb2.type=BodyType::kStatic; wb2.position={5.5f,-1,0};
+    wb2.material.restitution=0.4f; wb2.set_shape(wr);
+    world.create_body(wb2);
+
+    // Chain: 5 balls connected by distance joints
+    auto* anchor_shape = new Box({0.3f,0.3f,0.3f});
+    RigidBody anchor; anchor.type=BodyType::kStatic;
+    anchor.position={2,3,0}; anchor.set_shape(anchor_shape);
+    u32 anchor_id = world.create_body(anchor);
+    u32 prev_id = anchor_id;
+    for (int i = 0; i < 5; i++) {
+        auto* s = new Sphere(0.25f);
+        RigidBody sb;
+        sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0};
+        sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
+        sb.material.restitution = 0.4f;
+        sb.inertia_tensor = s->inertia_tensor(0.3f);
+        sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
+        sb.set_shape(s);
+        u32 sid = world.create_body(sb);
+        g_body_ids.push_back(sid);
+        JointDesc jd; jd.body_a=prev_id; jd.body_b=sid;
+        jd.type=JointType::kDistance; jd.min_limit = 0.7f;
+        auto* j = world.create_joint(jd);
+        g_joint_ptrs.push_back(j);
+        prev_id = sid;
+    }
 
     // Drop ball with CCD
     auto* ball = new Sphere(0.3f);
