@@ -130,7 +130,8 @@ static void build_scene(PhysicsWorld& world) {
             rb.mass = 0.5f; rb.inv_mass = 2.0f;
             rb.material.restitution = 0.3f;
             rb.material.friction = 0.6f;
-            rb.angular_velocity = {0,0,(float)(rand()%10-5)*0.5f};
+            rb.inertia_tensor = b->inertia_tensor(0.5f);
+            rb.inv_inertia_tensor = {1/rb.inertia_tensor.x, 1/rb.inertia_tensor.y, 1/rb.inertia_tensor.z};
             rb.set_shape(b);
             u32 id = world.create_body(rb);
             g_body_ids.push_back(id);
