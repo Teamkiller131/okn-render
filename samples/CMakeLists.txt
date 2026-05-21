@@ -4,6 +4,11 @@ add_executable(${SAMPLES_TARGET} sample_forward.cpp)
 target_link_libraries(${SAMPLES_TARGET} PRIVATE okn-render okn-core okn-math)
 target_compile_features(${SAMPLES_TARGET} PRIVATE cxx_std_23)
 
+set(ECS_PHYSICS_TARGET okn-ecs_physics_sample)
+add_executable(${ECS_PHYSICS_TARGET} sample_ecs_physics.cpp)
+target_link_libraries(${ECS_PHYSICS_TARGET} PRIVATE okn-render okn-physics okn-ecs okn-core okn-math)
+target_compile_features(${ECS_PHYSICS_TARGET} PRIVATE cxx_std_23)
+
 set(TERRAIN_TARGET okn-terrain_sample)
 add_executable(${TERRAIN_TARGET} sample_ball_terrain.cpp)
 target_link_libraries(${TERRAIN_TARGET} PRIVATE okn-render okn-physics okn-core okn-math)
