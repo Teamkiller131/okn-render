@@ -149,7 +149,7 @@ static void build_scene(PhysicsWorld& world) {
         auto* s = new Sphere(0.25f);
         RigidBody sb;
         sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0};
-        sb.linear_velocity = {(float)(rand()%20-10)*0.1f, 0, 0}; // random push for chain swing
+        sb.linear_velocity = {(float)(rand()%10-5)*0.05f, 0, 0}; // tiny push
         sb.material.restitution = 0.4f;
         sb.inertia_tensor = s->inertia_tensor(0.3f);
         sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
