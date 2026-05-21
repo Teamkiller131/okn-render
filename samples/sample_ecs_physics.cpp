@@ -139,10 +139,10 @@ static void build_scene(PhysicsWorld& world) {
     wb2.material.restitution=0.4f; wb2.set_shape(wr);
     world.create_body(wb2);
 
-    // Chain: 5 balls connected by distance joints
-    auto* anchor_shape = new Box({0.3f,0.3f,0.3f});
+    // Chain: anchor is first ball (no blocking box)
+    auto* anchor_s = new Sphere(0.15f);
     RigidBody anchor; anchor.type=BodyType::kStatic;
-    anchor.position={2,3,0}; anchor.set_shape(anchor_shape);
+    anchor.position={2,3,0}; anchor.set_shape(anchor_s);
     u32 anchor_id = world.create_body(anchor);
     u32 prev_id = anchor_id;
     for (int i = 0; i < 5; i++) {
