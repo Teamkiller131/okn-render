@@ -140,7 +140,7 @@ static void build_scene(PhysicsWorld& world) {
     for (int i = 0; i < 5; i++) {
         auto* s = new Sphere(0.25f);
         RigidBody sb;
-        sb.position = {2.0f + (float)i*0.5f, 2.5f - (float)i*0.5f, 0}; // initial dist ≈ 0.7
+        sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0}; // hang vertically at rest length
         sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
         sb.material.restitution = 0.4f;
         sb.inertia_tensor = s->inertia_tensor(0.3f);
