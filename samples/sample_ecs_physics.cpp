@@ -140,7 +140,7 @@ static void build_scene(PhysicsWorld& world) {
     for (int i = 0; i < 5; i++) {
         auto* s = new Sphere(0.25f);
         RigidBody sb;
-        sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0};
+        sb.position = {2.0f + (float)i*0.2f, 3.0f - (float)(i+1)*0.7f, 0}; // slight horizontal stagger
         sb.linear_velocity = {(float)(rand()%10-5)*0.05f, 0, 0};
         sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
         sb.material.restitution = 0.4f;
