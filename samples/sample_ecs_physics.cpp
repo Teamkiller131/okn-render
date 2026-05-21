@@ -111,12 +111,12 @@ static void build_scene(PhysicsWorld& world) {
     u32 gid = world.create_body(gb);
     fprintf(log,"Ground: id=%u\n", gid);
 
-    // Falling boxes in a tower
-    for (int y = 0; y < 5; y++) {
+    // Falling boxes in a tower — start just above ground
+    for (int y = 0; y < 3; y++) {
         for (int x = -1; x <= 1; x++) {
             auto* b = new Box({0.4f,0.4f,0.5f});
             RigidBody rb;
-            rb.position = {-2.0f + (float)x * 0.85f, 3.0f - (float)y * 0.9f, 0};
+            rb.position = {-2.0f + (float)x * 0.85f, -2.0f - (float)y * 0.9f, 0};
             rb.mass = 0.5f; rb.inv_mass = 2.0f;
             rb.material.restitution = 0.3f; rb.material.friction = 0.6f;
             rb.inertia_tensor = b->inertia_tensor(0.5f);
@@ -149,7 +149,7 @@ static void build_scene(PhysicsWorld& world) {
         auto* s = new Sphere(0.25f);
         RigidBody sb;
         sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0};
-        sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
+        sb.linear_velocity = {(float)(rand()%20-10)*0.1f, 0, 0}; // random push for chain swing
         sb.material.restitution = 0.4f;
         sb.inertia_tensor = s->inertia_tensor(0.3f);
         sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
