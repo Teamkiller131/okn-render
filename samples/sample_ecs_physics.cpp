@@ -1,144 +1,235 @@
-// ECS + Physics Integration Demo
-// Shows: rigid body components, colliders, joints, raycast, CCD
+// ECS + Physics Integration Demo — stacked boxes & ball chain
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <cstdio>
 #include <cmath>
 #include <vector>
-
-#include <okn/ecs/world.hpp>
-#include <okn/ecs/world_builder.hpp>
-#include <okn/ecs/entity.hpp>
-#include <okn/ecs/component.hpp>
-#include <okn/ecs/scheduler/system.hpp>
-#include <okn/ecs/scheduler/scheduler.hpp>
-#include <okn/ecs/query/query.hpp>
-#include <okn/ecs/transform.hpp>
-#include <okn/ecs/physics_components.hpp>
+#include <unordered_map>
 
 #include <okn/physics/world.hpp>
 #include <okn/physics/dynamics/body.hpp>
 #include <okn/physics/shapes/sphere.hpp>
 #include <okn/physics/shapes/box.hpp>
-#include <okn/physics/shapes/capsule.hpp>
 #include <okn/physics/joints/joint.hpp>
-#include <okn/math/algebra/vec3.hpp>
 
-using namespace okn;
-using okn::ecs::RigidBodyComponent;
-using okn::ecs::ColliderComponent;
-using okn::ecs::ColliderShape;
+using namespace okn::physics;
+using okn::math::Vec3;
 
-// ── PhysicsSystem: syncs ECS ↔ PhysicsWorld ──────────────────
-class PhysicsSystem : public okn::ecs::ISystem {
-    physics::PhysicsWorld* phys_;
-    std::unordered_map<ecs::Entity, u32> entity_to_body_;
-public:
-    PhysicsSystem(physics::PhysicsWorld* pw) : phys_(pw) {}
-    
-    void on_update(ecs::World& world, float dt) override {
-        phys_->step(dt);
-        // Sync physics positions back to ECS transforms
-        auto& storage = world.get_storage<ecs::TransformComponent>();
-        auto view = world.query<ecs::TransformComponent, RigidBodyComponent>();
-        for (auto [entity, transform, rigid] : view) {
-            auto* body = phys_->get_body(rigid.physics_body_id);
-            if (body) {
-                transform.position = {body->position.x, body->position.y, body->position.z};
-            }
-        }
+// ── GDI rendering with double buffer ────────────────────────
+static HBITMAP g_bb = NULL; static int g_bw = 0, g_bh = 0;
+static std::vector<std::pair<Vec3,float>> g_balls, g_boxes;
+static std::vector<std::pair<Vec3,Vec3>> g_joints;
+static PhysicsWorld* g_world = nullptr;
+
+static auto px(float x)->int{return(int)((x+6)/12.0f*800);}
+static auto py(float y)->int{return(int)((6-y)/12.0f*600);}
+
+static void render(HDC dc, int w, int h) {
+    RECT cr={0,0,w,h}; HBRUSH bg=CreateSolidBrush(RGB(10,10,30));
+    FillRect(dc,&cr,bg); DeleteObject(bg);
+    HPEN oldp = nullptr; HBRUSH oldb = nullptr;
+    // Ground
+    HPEN gp=CreatePen(PS_SOLID,3,RGB(100,100,110));
+    oldp=(HPEN)SelectObject(dc,gp);
+    MoveToEx(dc,px(-6),py(-3.2f),0);LineTo(dc,px(6),py(-3.2f));
+    DeleteObject(gp);
+    // Boxes
+    for(auto& bx:g_boxes){
+        HPEN bp=CreatePen(PS_SOLID,2,RGB(200,150,80));
+        HBRUSH bb=CreateSolidBrush(RGB(160,120,60));
+        SelectObject(dc,bp);SelectObject(dc,bb);
+        int rx=(int)(0.4f/12*800),ry=(int)(0.4f/12*600);
+        int cx=px(bx.first.x),cy=py(bx.first.y);
+        Rectangle(dc,cx-rx,cy-ry,cx+rx,cy+ry);
+        DeleteObject(bp);DeleteObject(bb);
     }
-    
-    void register_entity(ecs::World& world, ecs::Entity entity) {
-        if (!world.has_component<RigidBodyComponent>(entity)) return;
-        if (!world.has_component<ColliderComponent>(entity)) return;
-        auto& rigid = world.get_component<RigidBodyComponent>(entity);
-        auto& collider = world.get_component<ColliderComponent>(entity);
-        auto& transform = world.get_component<ecs::TransformComponent>(entity);
-        
-        physics::ICollisionShape* shape = nullptr;
-        switch (collider.shape) {
-        case ColliderShape::kSphere:
-            shape = new physics::Sphere(collider.radius); break;
-        case ColliderShape::kBox:
-            shape = new physics::Box(collider.half_extents); break;
-        case ColliderShape::kCapsule:
-            shape = new physics::Capsule(collider.capsule_radius, collider.capsule_half_height); break;
-        }
-        if (!shape) return;
-        
-        physics::RigidBody body;
-        body.position = {transform.position.x, transform.position.y, transform.position.z};
-        body.type = rigid.is_static ? physics::BodyType::kStatic : physics::BodyType::kDynamic;
-        body.mass = rigid.mass;
-        body.inv_mass = rigid.mass > 0 ? 1.0f/rigid.mass : 1.0f;
-        body.material.restitution = rigid.restitution;
-        body.material.friction = rigid.friction;
-        body.ccd_enabled = rigid.ccd_enabled;
-        body.set_shape(shape);
-        rigid.physics_body_id = phys_->create_body(body);
-        entity_to_body_[entity] = rigid.physics_body_id;
+    // Balls
+    for(auto& bl:g_balls){
+        HPEN bp=CreatePen(PS_SOLID,2,RGB(255,120,30));
+        HBRUSH bb=CreateSolidBrush(RGB(255,80,20));
+        SelectObject(dc,bp);SelectObject(dc,bb);
+        int r=(int)(bl.second/12*800);
+        Ellipse(dc,px(bl.first.x)-r,py(bl.first.y)-r,px(bl.first.x)+r,py(bl.first.y)+r);
+        DeleteObject(bp);DeleteObject(bb);
     }
-};
-
-// ── Simple GDI rendering ────────────────────────────────────
-static int g_scene = 0; // 0=stack, 1=chain
-
-static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_DESTROY) PostQuitMessage(0);
-    if (m == WM_KEYDOWN) { if (w == VK_SPACE) g_scene = 1 - g_scene; }
-    return DefWindowProcA(h, m, w, l);
+    // Joint lines
+    for(auto& jt:g_joints){
+        HPEN jp=CreatePen(PS_SOLID,1,RGB(80,200,80));
+        SelectObject(dc,jp);
+        MoveToEx(dc,px(jt.first.x),py(jt.first.y),0);
+        LineTo(dc,px(jt.second.x),py(jt.second.y));
+        DeleteObject(jp);
+    }
+    SelectObject(dc,oldp);SelectObject(dc,oldb);
 }
 
-int main() {
-    AllocConsole(); FILE* f = nullptr; freopen_s(&f, "CONOUT$", "w", stdout);
-    std::printf("=== ECS + Physics Demo ===\nSPACE = toggle scene\n\n");
-    
-    // ECS World
-    ecs::WorldBuilder builder;
-    builder.register_component<ecs::TransformComponent>();
-    builder.register_component<RigidBodyComponent>();
-    builder.register_component<ColliderComponent>();
-    auto ecs_world = builder.build();
-    
-    // Physics World
-    physics::PhysicsWorld phys_world;
-    PhysicsSystem phys_sys(&phys_world);
-    
-    // Window
-    WNDCLASSA wc = {}; wc.lpfnWndProc = wp; wc.hInstance = GetModuleHandleA(0);
-    wc.lpszClassName = "ECSPHYS"; RegisterClassA(&wc);
-    HWND hwnd = CreateWindowA("ECSPHYS", "ECS+Physics | SPACE=toggle | CLOSE=exit",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, 0, 0, wc.hInstance, 0);
-    ShowWindow(hwnd, SW_SHOW);
-    
-    MSG msg = {}; int frames = 0;
-    auto last_tick = GetTickCount64();
-    while (msg.message != WM_QUIT) {
-        while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg); DispatchMessageA(&msg);
+static void build_scene(PhysicsWorld& world);
+static LRESULT CALLBACK wp(HWND hwnd, UINT m, WPARAM w, LPARAM l){
+    if(m==WM_DESTROY){if(g_bb)DeleteObject(g_bb);PostQuitMessage(0);return 0;}
+    if(m==WM_ERASEBKGND)return 1;
+    if(m==WM_KEYDOWN){
+        if(w=='R'||w=='r'){
+            // Reset: clear world, rebuild scene
+            g_balls.clear();g_boxes.clear();g_joints.clear();
+            *g_world = PhysicsWorld{};
+            g_world->set_gravity({0,-9.81f,0});
+            build_scene(*g_world);
         }
-        auto now = GetTickCount64();
-        float dt = (now - last_tick) / 1000.0f;
-        last_tick = now;
-        if (dt > 0.05f) dt = 0.05f;
-        
-        if (g_scene == 0) {
-            // Scene 0: Stack of boxes
-            phys_sys.on_update(*ecs_world, dt);
-        } else {
-            // Scene 1: Chain pendulum
-            phys_sys.on_update(*ecs_world, dt);
-        }
-        
-        frames++;
-        if (frames % 60 == 0) {
-            float e = phys_world.compute_energy();
-            std::printf("F%6d E=%.0fJ bodies=%zu\n", frames, e, phys_world.body_count());
-        }
-        Sleep(1);
     }
-    std::printf("\nDone: %d frames\n", frames);
+    if(m==WM_PAINT){
+        PAINTSTRUCT ps;HDC screen=BeginPaint(hwnd,&ps);
+        RECT cr;GetClientRect(hwnd,&cr);
+        int cw=cr.right-cr.left,ch=cr.bottom-cr.top;
+        if(cw<=0||ch<=0){EndPaint(hwnd,&ps);return 0;}
+        if(!g_bb||cw!=g_bw||ch!=g_bh){
+            if(g_bb)DeleteObject(g_bb);
+            HDC tmp=GetDC(hwnd);g_bb=CreateCompatibleBitmap(tmp,cw,ch);
+            ReleaseDC(hwnd,tmp);g_bw=cw;g_bh=ch;
+        }
+        HDC mem=CreateCompatibleDC(screen);
+        HBITMAP oldBmp=(HBITMAP)SelectObject(mem,g_bb);
+        render(mem,cw,ch);
+        BitBlt(screen,0,0,cw,ch,mem,0,0,SRCCOPY);
+        SelectObject(mem,oldBmp);DeleteDC(mem);
+        EndPaint(hwnd,&ps);return 0;
+    }
+    return DefWindowProcA(hwnd,m,w,l);
+}
+
+// ── Scene setup ─────────────────────────────────────────────
+static std::vector<u32> g_body_ids;
+static std::vector<Joint*> g_joint_ptrs;
+
+static void build_scene(PhysicsWorld& world) {
+    // Ground
+    auto* ground = new Box({8,0.3f,1});
+    RigidBody gb; gb.type=BodyType::kStatic; gb.position={0,-3.5f,0};
+    gb.material.restitution=0.6f; gb.set_shape(ground);
+    world.create_body(gb);
+    g_boxes.push_back(std::make_pair(Vec3{0,-3.5f,0}, 0.3f));
+
+    // Left wall
+    auto* wl = new Box({0.2f,3,1});
+    RigidBody wb; wb.type=BodyType::kStatic; wb.position={-5.5f,-1,0};
+    wb.material.restitution=0.4f; wb.set_shape(wl);
+    world.create_body(wb);
+
+    // Right wall
+    auto* wr = new Box({0.2f,3,1});
+    RigidBody wb2; wb2.type=BodyType::kStatic; wb2.position={5.5f,-1,0};
+    wb2.material.restitution=0.4f; wb2.set_shape(wr);
+    world.create_body(wb2);
+
+    // Falling boxes in a tower
+    for (int y = 0; y < 5; y++) {
+        for (int x = -1; x <= 1; x++) {
+            auto* b = new Box({0.4f,0.4f,0.5f});
+            RigidBody rb;
+            rb.position = {-2.0f + (float)x * 0.85f, 3.0f - (float)y * 0.9f, 0};
+            rb.mass = 0.5f; rb.inv_mass = 2.0f;
+            rb.material.restitution = 0.3f;
+            rb.material.friction = 0.6f;
+            rb.angular_velocity = {0,0,(float)(rand()%10-5)*0.5f};
+            rb.set_shape(b);
+            u32 id = world.create_body(rb);
+            g_body_ids.push_back(id);
+        }
+    }
+
+    // Chain: 5 balls connected by distance joints
+    auto* anchor_shape = new Box({0.3f,0.3f,0.3f});
+    RigidBody anchor; anchor.type=BodyType::kStatic;
+    anchor.position={2,3,0}; anchor.set_shape(anchor_shape);
+    u32 anchor_id = world.create_body(anchor);
+
+    u32 prev_id = anchor_id;
+    for (int i = 0; i < 5; i++) {
+        auto* s = new Sphere(0.25f);
+        RigidBody sb;
+        sb.position = {2.0f + (float)i*0.6f, 2.5f - (float)i*0.6f, 0};
+        sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
+        sb.material.restitution = 0.4f;
+        sb.inertia_tensor = s->inertia_tensor(0.3f);
+        sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
+        sb.set_shape(s);
+        u32 sid = world.create_body(sb);
+        g_body_ids.push_back(sid);
+
+        JointDesc jd; jd.body_a=prev_id; jd.body_b=sid;
+        jd.type=JointType::kDistance; jd.min_limit=0.6f;
+        auto* j = world.create_joint(jd);
+        g_joint_ptrs.push_back(j);
+        prev_id = sid;
+    }
+
+    // Drop ball with CCD
+    auto* ball = new Sphere(0.3f);
+    RigidBody bb;
+    bb.position = {-4,6,0};
+    bb.mass = 0.8f; bb.inv_mass = 1.25f;
+    bb.material.restitution = 0.7f;
+    bb.ccd_enabled = true;
+    bb.inertia_tensor = ball->inertia_tensor(0.8f);
+    bb.inv_inertia_tensor = {1/bb.inertia_tensor.x,1/bb.inertia_tensor.y,1/bb.inertia_tensor.z};
+    bb.set_shape(ball);
+    u32 bid = world.create_body(bb);
+    g_body_ids.push_back(bid);
+}
+
+// ── Collect render data ─────────────────────────────────────
+static void collect(PhysicsWorld& world) {
+    g_balls.clear(); g_boxes.clear(); g_joints.clear();
+    for (u32 i = 0; i < 200; i++) {
+        auto* b = world.get_body(i);
+        if (!b || !b->get_shape()) continue;
+        auto* s = b->get_shape();
+        auto st = static_cast<ShapeType>(s->type_id());
+        if (st == ShapeType::kSphere) {
+            auto* sp = static_cast<Sphere*>(s);
+            g_balls.push_back(std::make_pair(b->position, sp->radius()));
+        } else if (st == ShapeType::kBox) {
+            g_boxes.push_back(std::make_pair(b->position, 0.0f));
+        }
+    }
+    for (auto* j : g_joint_ptrs) {
+        auto* a = world.get_body(j->body_a());
+        auto* b2 = world.get_body(j->body_b());
+        if (a && b2) g_joints.push_back(std::make_pair(a->position, b2->position));
+    }
+}
+
+// ── Main ────────────────────────────────────────────────────
+int main() {
+    AllocConsole(); FILE* fout=nullptr; freopen_s(&fout,"CONOUT$","w",stdout);
+    std::printf("=== ECS+Physics Demo ===\n");
+    std::printf("  Stacked boxes + ball chain + CCD drop\n");
+    std::printf("  R = reset scene  |  close window to exit\n\n");
+
+    PhysicsWorld world;
+    world.set_gravity({0,-9.81f,0});
+    g_world = &world;
+    build_scene(world);
+
+    WNDCLASSA wc={}; wc.lpfnWndProc=wp; wc.hInstance=GetModuleHandleA(0);
+    wc.lpszClassName="PHYSDEMO"; wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
+    RegisterClassA(&wc);
+    HWND hwnd=CreateWindowA("PHYSDEMO","OKN Physics Demo | R=reset | BODIES+JOINTS+CCD",
+        WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,800,600,0,0,wc.hInstance,0);
+    ShowWindow(hwnd,SW_SHOW);
+
+    MSG msg={}; int f=0;
+    auto prev=GetTickCount64();
+    while(msg.message!=WM_QUIT){
+        while(PeekMessageA(&msg,0,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageA(&msg);}
+        auto now=GetTickCount64();
+        float dt=(now-prev)/1000.0f; prev=now;
+        if(dt>0.05f)dt=0.05f;
+        float acc=0; while(acc<dt){world.step(0.005f);acc+=0.005f;}
+        collect(world);
+        InvalidateRect(hwnd,0,FALSE);
+        if(++f%60==0) std::printf("F%6d E=%.0fJ bodies=%zu\n",f,world.compute_energy(),world.body_count());
+    }
+    std::printf("Done: %d frames\n",f);
     return 0;
 }
