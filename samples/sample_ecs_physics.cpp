@@ -116,7 +116,7 @@ static void build_scene(PhysicsWorld& world) {
         for (int x = -1; x <= 1; x++) {
             auto* b = new Box({0.4f,0.4f,0.5f});
             RigidBody rb;
-            rb.position = {-2.0f + (float)x * 0.85f, -2.0f - (float)y * 0.9f, 0};
+            rb.position = {-2.0f + (float)x * 0.85f, 3.0f - (float)y * 0.9f, 0}; // fall from height
             rb.mass = 0.5f; rb.inv_mass = 2.0f;
             rb.material.restitution = 0.3f; rb.material.friction = 0.6f;
             rb.inertia_tensor = b->inertia_tensor(0.5f);
