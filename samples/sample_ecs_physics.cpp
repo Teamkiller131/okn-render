@@ -123,45 +123,17 @@ static void build_scene(PhysicsWorld& world) {
             rb.inv_inertia_tensor = {1/rb.inertia_tensor.x, 1/rb.inertia_tensor.y, 1/rb.inertia_tensor.z};
             rb.angular_velocity = {0,0,(float)(rand()%10-5)*0.5f};
             rb.ccd_enabled = true; // prevent tunneling
+            rb.set_shape(b);
             u32 id = world.create_body(rb);
             g_body_ids.push_back(id);
         }
     }
     fprintf(log,"Box tower: %zu bodies (ids 1-%zu)\n", g_body_ids.size(), g_body_ids.size());
 
-    // Walls
-    auto* wl = new Box({0.2f,3,1});
-    RigidBody wb; wb.type=BodyType::kStatic; wb.position={-5.5f,-1,0};
-    wb.material.restitution=0.4f; wb.set_shape(wl);
-    world.create_body(wb);
-    auto* wr = new Box({0.2f,3,1});
-    RigidBody wb2; wb2.type=BodyType::kStatic; wb2.position={5.5f,-1,0};
-    wb2.material.restitution=0.4f; wb2.set_shape(wr);
-    world.create_body(wb2);
+    // Chain temporarily removed — body destruction bug WIP
+    g_joint_ptrs.clear();
 
-    // Chain: anchor is first ball (no blocking box)
-    auto* anchor_s = new Sphere(0.15f);
-    RigidBody anchor; anchor.type=BodyType::kStatic;
-    anchor.position={2,3,0}; anchor.set_shape(anchor_s);
-    u32 anchor_id = world.create_body(anchor);
-    u32 prev_id = anchor_id;
-    for (int i = 0; i < 5; i++) {
-        auto* s = new Sphere(0.25f);
-        RigidBody sb;
-        sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0};
-        sb.linear_velocity = {(float)(rand()%10-5)*0.05f, 0, 0}; // tiny push
-        sb.material.restitution = 0.4f;
-        sb.inertia_tensor = s->inertia_tensor(0.3f);
-        sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
-        sb.set_shape(s);
-        u32 sid = world.create_body(sb);
-        g_body_ids.push_back(sid);
-        JointDesc jd; jd.body_a=prev_id; jd.body_b=sid;
-        jd.type=JointType::kDistance; jd.min_limit = 0.7f;
-        auto* j = world.create_joint(jd);
-        g_joint_ptrs.push_back(j);
-        prev_id = sid;
-    }
+    // Drop ball with CCD
 
     // Drop ball with CCD
     auto* ball = new Sphere(0.3f);
