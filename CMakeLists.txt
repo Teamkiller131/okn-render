@@ -88,4 +88,6 @@ endif()
 if(BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+    # Self-contained 2D sprite path tests (link okn-math only, not the okn-render lib).
+    add_subdirectory(tests2d)
 endif()
