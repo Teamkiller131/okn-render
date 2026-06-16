@@ -49,6 +49,13 @@ const char* kFsHlsl =
 
 } // namespace
 
+struct DrawCall {
+    Mat4 mvp;
+    sg_image tex;
+    int index_offset;
+    int count;
+};
+
 struct GpuSpriteRenderer::Impl {
     sg_pipeline pip{};
     sg_shader shader{};
@@ -59,6 +66,7 @@ struct GpuSpriteRenderer::Impl {
     std::unordered_map<u32, sg_image> textures;
     std::vector<GpuVertex> vstage;
     std::vector<std::uint32_t> istage;
+    std::vector<DrawCall> calls;
     bool ready = false;
 };
 
@@ -174,15 +182,17 @@ void GpuSpriteRenderer::upload_texture(u32 texture_id, const Image& img) {
     d.textures[texture_id] = sg_make_image(&desc);
 }
 
-void GpuSpriteRenderer::draw(const Camera2D& cam, const std::vector<DrawGroup>& groups) {
+void GpuSpriteRenderer::begin_frame() {
     Impl& d = *impl_;
-    if (!d.ready) { return; }
-
     d.vstage.clear();
     d.istage.clear();
-    struct Range { sg_image tex; int index_offset; int count; };
-    std::vector<Range> ranges;
+    d.calls.clear();
+}
 
+void GpuSpriteRenderer::add(const Camera2D& cam, const std::vector<DrawGroup>& groups) {
+    Impl& d = *impl_;
+    if (!d.ready) { return; }
+    const Mat4 mvp = cam.view_projection();
     for (const auto& g : groups) {
         if (g.vertices.empty() || g.indices.empty()) { continue; }
         const std::uint32_t voff = static_cast<std::uint32_t>(d.vstage.size());
@@ -198,10 +208,13 @@ void GpuSpriteRenderer::draw(const Camera2D& cam, const std::vector<DrawGroup>& 
             auto it = d.textures.find(g.texture_id);
             if (it != d.textures.end()) { tex = it->second; }
         }
-        ranges.push_back(Range{tex, ioff, static_cast<int>(g.indices.size())});
+        d.calls.push_back(DrawCall{mvp, tex, ioff, static_cast<int>(g.indices.size())});
     }
+}
 
-    if (d.vstage.empty()) { return; }
+void GpuSpriteRenderer::end_frame() {
+    Impl& d = *impl_;
+    if (!d.ready || d.vstage.empty()) { return; }
     if (static_cast<int>(d.vstage.size()) > kMaxVerts ||
         static_cast<int>(d.istage.size()) > kMaxIndices) {
         return;  // overflow guard; a real engine would grow the buffers
@@ -209,23 +222,27 @@ void GpuSpriteRenderer::draw(const Camera2D& cam, const std::vector<DrawGroup>& 
 
     const sg_range vr{d.vstage.data(), d.vstage.size() * sizeof(GpuVertex)};
     const sg_range ir{d.istage.data(), d.istage.size() * sizeof(std::uint32_t)};
-    sg_update_buffer(d.vbuf, &vr);
+    sg_update_buffer(d.vbuf, &vr);   // exactly once per frame
     sg_update_buffer(d.ibuf, &ir);
 
     sg_apply_pipeline(d.pip);
-    const Mat4 mvp = cam.view_projection();
-    const sg_range ur{mvp.data, sizeof(mvp.data)};
-    sg_apply_uniforms(SG_SHADERSTAGE_VS, 0, &ur);
-
-    for (const auto& r : ranges) {
+    for (const auto& c : d.calls) {
+        const sg_range ur{c.mvp.data, sizeof(c.mvp.data)};
+        sg_apply_uniforms(SG_SHADERSTAGE_VS, 0, &ur);   // per-call MVP (scene vs HUD)
         sg_bindings b{};
         b.vertex_buffers[0] = d.vbuf;
         b.index_buffer = d.ibuf;
-        b.fs.images[0] = r.tex;
+        b.fs.images[0] = c.tex;
         b.fs.samplers[0] = d.sampler;
         sg_apply_bindings(&b);
-        sg_draw(r.index_offset, r.count, 1);
+        sg_draw(c.index_offset, c.count, 1);
     }
+}
+
+void GpuSpriteRenderer::draw(const Camera2D& cam, const std::vector<DrawGroup>& groups) {
+    begin_frame();
+    add(cam, groups);
+    end_frame();
 }
 
 } // namespace okn::render::sprite2d

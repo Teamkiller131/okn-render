@@ -95,3 +95,6 @@ endif()
 # GPU sprite backend (sokol_gfx): a headless dummy-backend test + a windowed D3D11
 # sample. Isolated from the okn-render lib; internally guarded on sokol/doctest.
 add_subdirectory(gpu)
+
+# 2D vertical slice: ECS + physics + sprite + UI HUD integration test.
+add_subdirectory(slice)

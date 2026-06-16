@@ -30,8 +30,14 @@ public:
     // a built-in 1x1 white texture, used for untextured sprites).
     void upload_texture(u32 texture_id, const Image& img);
 
-    // Issue draws for the batch within the CURRENT pass (caller already called
-    // sg_begin_*_pass). MVP comes from cam.view_projection(); one draw per group.
+    // Multi-camera frame: begin_frame() then one or more add() (e.g. world scene
+    // then screen-space HUD, each with its own camera), then end_frame() which
+    // does a SINGLE buffer upload and one draw per group. All within a live pass.
+    void begin_frame();
+    void add(const Camera2D& cam, const std::vector<DrawGroup>& groups);
+    void end_frame();
+
+    // Convenience for a single camera: begin_frame()+add()+end_frame().
     void draw(const Camera2D& cam, const std::vector<DrawGroup>& groups);
 
 private:
