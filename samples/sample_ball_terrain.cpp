@@ -5,7 +5,7 @@
 #include <cmath>
 #include <vector>
 
-#include <okn/physics/world.hpp>
+#include <okn/physics/impl/physics_factory.hpp>
 #include <okn/physics/dynamics/body.hpp>
 #include <okn/physics/shapes/sphere.hpp>
 #include <okn/physics/shapes/box.hpp>
@@ -27,7 +27,7 @@ static std::vector<TerrainPoint> generate_terrain(float, float, int) {
 }
 
 // ── Build static box segments along terrain ─────────────────
-static void build_terrain_bodies(PhysicsWorld& world,
+static void build_terrain_bodies(IPhysicsWorld& world,
                                   const std::vector<TerrainPoint>& pts) {
     // Single flat box — perfect vertical normals, no curved edges
     auto* ground = new Box(Vec3{8.0f, 0.3f, 1.5f});
@@ -228,8 +228,9 @@ int main() {
     // Generate terrain
     g_terrain = generate_terrain(0, 0, 0); // simple slope, ignores args
 
-    // Physics world
-    PhysicsWorld world;
+    // Physics world (Jolt backend behind IPhysicsWorld)
+    auto world_ptr = make_jolt_physics_world();
+    IPhysicsWorld& world = *world_ptr;
     world.set_gravity({0.0f, -9.81f, 0.0f});
 
     // Build terrain bodies

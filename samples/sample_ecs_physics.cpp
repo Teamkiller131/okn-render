@@ -8,11 +8,11 @@
 #include <vector>
 #include <unordered_map>
 
-#include <okn/physics/world.hpp>
+#include <memory>
+#include <okn/physics/impl/physics_factory.hpp>
 #include <okn/physics/dynamics/body.hpp>
 #include <okn/physics/shapes/sphere.hpp>
 #include <okn/physics/shapes/box.hpp>
-#include <okn/physics/joints/joint.hpp>
 
 using namespace okn::physics;
 using okn::math::Vec3;
@@ -21,7 +21,7 @@ using okn::math::Vec3;
 static HBITMAP g_bb = NULL; static int g_bw = 0, g_bh = 0;
 static std::vector<std::pair<Vec3,float>> g_balls, g_boxes;
 static std::vector<std::pair<Vec3,Vec3>> g_joints;
-static PhysicsWorld* g_world = nullptr;
+static std::unique_ptr<IPhysicsWorld> g_world;
 
 static auto px(float x)->int{return(int)((x+6)/12.0f*800);}
 static auto py(float y)->int{return(int)((6-y)/12.0f*600);}
@@ -65,15 +65,15 @@ static void render(HDC dc, int w, int h) {
     SelectObject(dc,oldp);SelectObject(dc,oldb);
 }
 
-static void build_scene(PhysicsWorld& world);
+static void build_scene(IPhysicsWorld& world);
 static LRESULT CALLBACK wp(HWND hwnd, UINT m, WPARAM w, LPARAM l){
     if(m==WM_DESTROY){if(g_bb)DeleteObject(g_bb);PostQuitMessage(0);return 0;}
     if(m==WM_ERASEBKGND)return 1;
     if(m==WM_KEYDOWN){
         if(w=='R'||w=='r'){
-            // Reset: clear world, rebuild scene
+            // Reset: rebuild the world from scratch.
             g_balls.clear();g_boxes.clear();g_joints.clear();
-            *g_world = PhysicsWorld{};
+            g_world = make_jolt_physics_world();
             g_world->set_gravity({0,-9.81f,0});
             build_scene(*g_world);
         }
@@ -100,83 +100,31 @@ static LRESULT CALLBACK wp(HWND hwnd, UINT m, WPARAM w, LPARAM l){
 
 // ── Scene setup ─────────────────────────────────────────────
 static std::vector<u32> g_body_ids;
-static std::vector<Joint*> g_joint_ptrs;
+static int sphere_timer = 0;
+static int sphere_count = 0;
 
-static void build_scene(PhysicsWorld& world) {
-    FILE* log = fopen( "C:\\Temp\\phys_debug.log", "w");
-    // Ground
-    auto* ground = new Box({8, 0.5f, 1}); // thin — CCD handles tunneling
+static void build_scene(IPhysicsWorld& world) {
+    auto* ground = new Box({8, 0.5f, 1});
     RigidBody gb; gb.type=BodyType::kStatic; gb.position={0,-3.5f,0};
-    gb.material.restitution=0.6f; gb.set_shape(ground);
-    u32 gid = world.create_body(gb);
-    fprintf(log,"Ground: id=%u\n", gid);
-
-    // Falling boxes in a tower — start just above ground
-    for (int y = 0; y < 3; y++) {
-        for (int x = -1; x <= 1; x++) {
-            auto* b = new Box({0.4f,0.4f,0.5f});
-            RigidBody rb;
-            rb.position = {-2.0f + (float)x * 0.85f, 3.0f - (float)y * 0.9f, 0}; // fall from height
-            rb.mass = 0.5f; rb.inv_mass = 2.0f;
-            rb.material.restitution = 0.3f; rb.material.friction = 0.6f;
-            rb.inertia_tensor = b->inertia_tensor(0.5f);
-            rb.inv_inertia_tensor = {1/rb.inertia_tensor.x, 1/rb.inertia_tensor.y, 1/rb.inertia_tensor.z};
-            rb.angular_velocity = {0,0,(float)(rand()%10-5)*0.5f};
-            rb.ccd_enabled = true; // prevent tunneling
-            rb.set_shape(b);
-            u32 id = world.create_body(rb);
-            g_body_ids.push_back(id);
-        }
-    }
-    fprintf(log,"Box tower: %zu bodies (ids 1-%zu)\n", g_body_ids.size(), g_body_ids.size());
-
-    // Chain: anchor + 5 balls with distance joints
-    g_joint_ptrs.clear();
-    auto* anchor_s = new Sphere(0.15f);
-    RigidBody anchor; anchor.type=BodyType::kStatic;
-    anchor.position={2,3,0}; anchor.set_shape(anchor_s);
-    u32 anchor_id = world.create_body(anchor);
-    u32 prev_id = anchor_id;
-    for (int i = 0; i < 5; i++) {
-        auto* s = new Sphere(0.25f);
-        RigidBody sb;
-        sb.position = {2.0f, 3.0f - (float)(i+1)*0.7f, 0}; // vertical — test collision
-        sb.linear_velocity = {(float)(rand()%10-5)*0.05f, 0, 0};
-        sb.mass = 0.3f; sb.inv_mass = 1.0f/0.3f;
-        sb.material.restitution = 0.4f;
-        sb.inertia_tensor = s->inertia_tensor(0.3f);
-        sb.inv_inertia_tensor = {1/sb.inertia_tensor.x,1/sb.inertia_tensor.y,1/sb.inertia_tensor.z};
-        sb.set_shape(s);
-        u32 sid = world.create_body(sb);
-        g_body_ids.push_back(sid);
-        JointDesc jd; jd.body_a=prev_id; jd.body_b=sid;
-        jd.type=JointType::kDistance; jd.min_limit = 0.7f;
-        auto* j = world.create_joint(jd);
-        g_joint_ptrs.push_back(j);
-        prev_id = sid;
-    }
-    fprintf(log,"Chain: anchor=%u, %zu balls\n", anchor_id, g_joint_ptrs.size());
-
-    // Drop ball with CCD
-
-    // Drop ball with CCD
-    auto* ball = new Sphere(0.3f);
-    RigidBody bb;
-    bb.position = {-4,6,0};
-    bb.mass = 0.8f; bb.inv_mass = 1.25f;
-    bb.material.restitution = 0.7f; bb.ccd_enabled = true;
-    bb.inertia_tensor = ball->inertia_tensor(0.8f);
-    bb.inv_inertia_tensor = {1/bb.inertia_tensor.x,1/bb.inertia_tensor.y,1/bb.inertia_tensor.z};
-    bb.set_shape(ball);
-    u32 bid = world.create_body(bb);
-    g_body_ids.push_back(bid);
-    fprintf(log,"CCD ball: id=%u\n", bid);
-    fprintf(log,"=== Scene ready: %zu bodies ===\n\n", world.body_count());
-    fclose(log);
+    float a10 = 10.0f * 3.14159f / 180.0f;
+    gb.rotation = {0, 0, sinf(a10/2), cosf(a10/2)};
+    gb.material.restitution=0.4f; gb.set_shape(ground);
+    world.create_body(gb);
+    for(int y=0;y<3;y++){for(int x=0;x<3;x++){
+        auto* b=new Box({0.4f,0.4f,0.5f});
+        RigidBody rb;
+        rb.position={-1.0f+(float)x*1.0f,3.0f-(float)y*0.9f,0};
+        rb.mass=0.5f;rb.inv_mass=2.0f;
+        rb.material.restitution=0.0f;rb.material.friction=1.0f;
+        rb.inertia_tensor=b->inertia_tensor(0.5f);
+        rb.inv_inertia_tensor={1/rb.inertia_tensor.x,1/rb.inertia_tensor.y,1/rb.inertia_tensor.z};
+        rb.ccd_enabled=true;rb.set_shape(b);
+        u32 id=world.create_body(rb);g_body_ids.push_back(id);
+    }}
 }
 
 // ── Collect render data ─────────────────────────────────────
-static void collect(PhysicsWorld& world) {
+static void collect(IPhysicsWorld& world) {
     g_balls.clear(); g_boxes.clear(); g_joints.clear();
     for (u32 i = 0; i < 200; i++) {
         auto* b = world.get_body(i);
@@ -190,11 +138,6 @@ static void collect(PhysicsWorld& world) {
             g_boxes.push_back(std::make_pair(b->position, 0.0f));
         }
     }
-    for (auto* j : g_joint_ptrs) {
-        auto* a = world.get_body(j->body_a());
-        auto* b2 = world.get_body(j->body_b());
-        if (a && b2) g_joints.push_back(std::make_pair(a->position, b2->position));
-    }
 }
 
 // ── Main ────────────────────────────────────────────────────
@@ -204,9 +147,9 @@ int main() {
     std::printf("  Stacked boxes + ball chain + CCD drop\n");
     std::printf("  R = reset scene  |  close window to exit\n\n");
 
-    PhysicsWorld world;
+    g_world = make_jolt_physics_world();
+    IPhysicsWorld& world = *g_world;
     world.set_gravity({0,-9.81f,0});
-    g_world = &world;
     build_scene(world);
 
     WNDCLASSA wc={}; wc.lpfnWndProc=wp; wc.hInstance=GetModuleHandleA(0);
@@ -216,6 +159,7 @@ int main() {
         WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,800,600,0,0,wc.hInstance,0);
     ShowWindow(hwnd,SW_SHOW);
 
+    static int frame_num = 0;
     MSG msg={}; int f=0;
     auto prev=GetTickCount64();
     while(msg.message!=WM_QUIT){
@@ -223,14 +167,54 @@ int main() {
         auto now=GetTickCount64();
         float dt=(now-prev)/1000.0f; prev=now;
         if(dt>0.05f)dt=0.05f;
-        float acc=0; while(acc<dt){world.step(0.005f);acc+=0.005f;}
+        float acc=0; while(acc<dt){world.step(0.005f);
+            frame_num++;
+            if (frame_num <= 5 || frame_num == 1999 || frame_num == 2000 || frame_num == 2001) {
+                FILE* ff = fopen("C:\\Temp\\phys_step.log", "a");
+                fprintf(ff, "FRAME_NUM_LOG: frame_num=%d\n", frame_num);
+                fclose(ff);
+            }
+            { int sn = frame_num;
+            if (sn == 200 || sn == 600 || sn == 1200 || sn == 2000 || sn == 3000 || sn == 4000 || sn == 6000) {
+                FILE* flog = fopen("C:\\Temp\\phys_step.log", "a");
+                fprintf(flog, "=== CHECKPOINT step=%d bodies=%zu ===\n", sn, world.body_count());
+                for (u32 bi = 0; bi < (u32)g_body_ids.size(); bi++) {
+                    auto* body = world.get_body(g_body_ids[bi]);
+                    if (!body) continue;
+                    auto p = body->position;
+                    int asleep = body->asleep ? 1 : 0;
+                    fprintf(flog, "  B%d pos(%+.4f,%+.4f,%+.4f) sleep=%d\n", bi+1, p.x, p.y, p.z, asleep);
+                }
+                fclose(flog);
+            }}
+
+            sphere_timer++;
+            if (sphere_timer >= 200) {
+                sphere_timer = 0;
+                float vx = (sphere_count % 2 == 0 ? 1.0f : -1.0f) * (3.0f + (rand()%100)/25.0f);
+                float vy = ((rand()%200) - 100) / 100.0f * 2.0f;
+                float sx = (vx > 0) ? -5.0f : 5.0f;
+                float sy = -2.5f + (rand()%350) / 100.0f;
+                auto* sp = new Sphere(0.2f);
+                RigidBody rb;
+                rb.position = {sx, sy, 0};
+                rb.linear_velocity = {vx, vy, 0};
+                rb.mass = 0.3f; rb.inv_mass = 1.0f/0.3f;
+                rb.material.restitution = 0.3f; rb.material.friction = 0.6f;
+                rb.inertia_tensor = sp->inertia_tensor(0.3f);
+                rb.inv_inertia_tensor = {1/rb.inertia_tensor.x, 1/rb.inertia_tensor.y, 1/rb.inertia_tensor.z};
+                rb.ccd_enabled = true; rb.set_shape(sp);
+                world.create_body(rb);
+                sphere_count++;
+            }
+        acc+=0.005f;}
         collect(world);
         InvalidateRect(hwnd,0,FALSE);
         if (++f <= 3) {
             char fname[256]; snprintf(fname,sizeof(fname),"C:\\Temp\\phys_f%d.log",f);
             FILE* flog=fopen(fname,"w");
             fprintf(flog,"=== Frame %d diagnostic ===\n",f);
-            fprintf(flog,"Bodies: %zu  Joints: %zu\n", world.body_count(), g_joint_ptrs.size());
+            fprintf(flog,"Bodies: %zu\n", world.body_count());
             for (u32 i=0;i<35;i++){
                 auto*body=world.get_body(i);
                 if(!body)continue;
@@ -244,16 +228,6 @@ int main() {
                 float Ix=body->inertia_tensor.x,Iy=body->inertia_tensor.y,Iz=body->inertia_tensor.z;
                 fprintf(flog,"  B%2u[%s] pos(%+.2f,%+.2f,%+.2f) v(%+.2f,%+.2f,%+.2f) w(%+.2f,%+.2f,%+.2f) I(%.4f,%.4f,%.4f) KEt=%.2f KEr=%.2f type=%d\n",
                     i,stype,p.x,p.y,p.z,v.x,v.y,v.z,w.x,w.y,w.z,Ix,Iy,Iz,ke_t,ke_r,body->type==BodyType::kStatic?0:1);
-            }
-            fprintf(flog,"\nJoints:\n");
-            for(size_t ji=0;ji<g_joint_ptrs.size();ji++){
-                auto*j=g_joint_ptrs[ji];
-                auto*a=world.get_body(j->body_a());auto*b=world.get_body(j->body_b());
-                if(a&&b){Vec3 d={b->position.x-a->position.x,b->position.y-a->position.y,b->position.z-a->position.z};
-                float dist=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
-                fprintf(flog,"  J%zu: %u(%+.1f,%+.1f)->%u(%+.1f,%+.1f) dist=%.2f\n",
-                    ji,j->body_a(),a->position.x,a->position.y,j->body_b(),b->position.x,b->position.y,dist);}
-                else fprintf(flog,"  J%zu: INVALID(%u,%u)\n",ji,j->body_a(),j->body_b());
             }
             float tot=world.compute_energy();
             fprintf(flog,"\nTotal Energy=%.1f (isnan=%d)\n",tot,(int)std::isnan(tot));
