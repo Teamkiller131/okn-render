@@ -91,3 +91,7 @@ if(BUILD_TESTS)
     # Self-contained 2D sprite path tests (link okn-math only, not the okn-render lib).
     add_subdirectory(tests2d)
 endif()
+
+# GPU sprite backend (sokol_gfx): a headless dummy-backend test + a windowed D3D11
+# sample. Isolated from the okn-render lib; internally guarded on sokol/doctest.
+add_subdirectory(gpu)
