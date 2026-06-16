@@ -49,7 +49,8 @@ if(SOKOL_INCLUDE_DIR AND WIN32 AND sol2_FOUND AND LUA_FOUND)
         "${CMAKE_CURRENT_SOURCE_DIR}/sample_slice_app.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/lua_slice.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/gpu_sprite_renderer.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/sokol_impl_app.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/sokol_impl_app.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../dpi_aware.manifest")  # PerMonitorV2 DPI awareness
     target_include_directories(${SLICE_APP} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../okn-ui/include"

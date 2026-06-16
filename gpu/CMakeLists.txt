@@ -33,7 +33,8 @@ if(SOKOL_INCLUDE_DIR AND WIN32)
     add_executable(${GPU_APP} WIN32
         "${CMAKE_CURRENT_SOURCE_DIR}/gpu_sprite_renderer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/sokol_impl_app.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/sample_sprite_app.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/sample_sprite_app.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../dpi_aware.manifest")  # PerMonitorV2 DPI awareness
     target_include_directories(${GPU_APP} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../include" "${SOKOL_INCLUDE_DIR}")
     target_link_libraries(${GPU_APP} PRIVATE okn-math)

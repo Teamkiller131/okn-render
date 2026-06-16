@@ -102,6 +102,7 @@ sapp_desc sokol_main(int /*argc*/, char* /*argv*/[]) {
     d.cleanup_cb = on_cleanup;
     d.width = 800;
     d.height = 600;
+    d.high_dpi = true;   // native-res framebuffer; the PerMonitorV2 manifest keeps viewport==window on HiDPI
     d.window_title = "OmniKillerNexus - 2D sprite (sokol_gfx / D3D11)";
     d.logger.func = slog_func;
     return d;

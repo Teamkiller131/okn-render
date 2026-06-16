@@ -173,6 +173,7 @@ sapp_desc sokol_main(int /*argc*/, char* /*argv*/[]) {
     d.event_cb = on_event;
     d.width = 900;
     d.height = 600;
+    d.high_dpi = true;   // native-res framebuffer; the PerMonitorV2 manifest keeps viewport==window on HiDPI
     d.window_title = "OmniKillerNexus - 2D slice (Lua scene + ECS + Jolt + sokol_gfx + audio)";
     d.logger.func = slog_func;
     return d;
