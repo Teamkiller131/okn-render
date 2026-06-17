@@ -34,7 +34,9 @@ public:
     // caches the camera's view-projection; draw_box() issues one lit cube scaled to
     // [center +/- half_extents] tinted by color.
     void begin(const Camera3D& cam);
-    void draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color);
+    // One lit cube scaled to [center +/- half_extents], optionally yaw-rotated about
+    // Y (radians), tinted by color.
+    void draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, float yaw = 0.0f);
 
 private:
     struct Impl;

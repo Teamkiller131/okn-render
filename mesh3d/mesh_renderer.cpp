@@ -21,11 +21,13 @@ struct V3 { float px, py, pz, nx, ny, nz; };
 // HLSL (D3D11). MVP uploaded column-major; HLSL packs cbuffer matrices column-major,
 // so mul(mvp, v) is correct with okn::math::Mat4 storage (same as the 2D path).
 const char* kVs =
-    "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 model; };\n"
     "struct vs_in { float3 pos: POSITION; float3 nrm: NORMAL; };\n"
     "struct vs_out { float4 pos: SV_Position; float3 nrm: NORMAL; };\n"
     "vs_out main(vs_in inp) {\n"
-    "  vs_out o; o.pos = mul(mvp, float4(inp.pos, 1.0)); o.nrm = inp.nrm; return o;\n"
+    "  vs_out o; o.pos = mul(mvp, float4(inp.pos, 1.0));\n"
+    "  o.nrm = normalize(mul((float3x3)model, inp.nrm));\n"   // world-space normal (handles yaw)
+    "  return o;\n"
     "}\n";
 
 const char* kFs =
@@ -92,9 +94,9 @@ void MeshRenderer::init() {
     sd.attrs[0].sem_name = "POSITION"; sd.attrs[0].sem_index = 0;
     sd.attrs[1].sem_name = "NORMAL";   sd.attrs[1].sem_index = 0;
     sd.vs.source = kVs; sd.vs.entry = "main"; sd.vs.d3d11_target = "vs_4_0";
-    sd.vs.uniform_blocks[0].size = sizeof(float) * 16;
-    sd.vs.uniform_blocks[0].uniforms[0].name = "mvp";
-    sd.vs.uniform_blocks[0].uniforms[0].type = SG_UNIFORMTYPE_MAT4;
+    sd.vs.uniform_blocks[0].size = sizeof(float) * 32;
+    sd.vs.uniform_blocks[0].uniforms[0].name = "mvp";   sd.vs.uniform_blocks[0].uniforms[0].type = SG_UNIFORMTYPE_MAT4;
+    sd.vs.uniform_blocks[0].uniforms[1].name = "model"; sd.vs.uniform_blocks[0].uniforms[1].type = SG_UNIFORMTYPE_MAT4;
     sd.fs.source = kFs; sd.fs.entry = "main"; sd.fs.d3d11_target = "ps_4_0";
     sd.fs.uniform_blocks[0].size = sizeof(float) * 8;
     sd.fs.uniform_blocks[0].uniforms[0].name = "color"; sd.fs.uniform_blocks[0].uniforms[0].type = SG_UNIFORMTYPE_FLOAT4;
@@ -143,22 +145,26 @@ void MeshRenderer::begin(const Camera3D& cam) {
     sg_apply_bindings(&bnd);
 }
 
-void MeshRenderer::draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color) {
+void MeshRenderer::draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, float yaw) {
     Impl& d = *impl_;
     if (!d.ready) { return; }
 
+    // model = translate(center) * rotateY(yaw) * scale(2*half). Axis-aligned box
+    // faces, so scale preserves normal directions (the shader renormalizes).
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float sx = half_extents.x * 2.0f, sy = half_extents.y * 2.0f, sz = half_extents.z * 2.0f;
     Mat4 model{};
     for (float& e : model.data) { e = 0.0f; }
-    model.data[0]  = half_extents.x * 2.0f;
-    model.data[5]  = half_extents.y * 2.0f;
-    model.data[10] = half_extents.z * 2.0f;
-    model.data[12] = center.x;
-    model.data[13] = center.y;
-    model.data[14] = center.z;
+    model.data[0]  = c * sx;  model.data[2]  = -s * sx;
+    model.data[5]  = sy;
+    model.data[8]  = s * sz;  model.data[10] = c * sz;
+    model.data[12] = center.x; model.data[13] = center.y; model.data[14] = center.z;
     model.data[15] = 1.0f;
 
     const Mat4 mvp = d.viewproj * model;
-    const sg_range ur{mvp.data, sizeof(mvp.data)};
+    float vsu[32];
+    for (int i = 0; i < 16; ++i) { vsu[i] = mvp.data[i]; vsu[16 + i] = model.data[i]; }
+    const sg_range ur{vsu, sizeof(vsu)};
     sg_apply_uniforms(SG_SHADERSTAGE_VS, 0, &ur);
 
     const float fs[8] = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f,
