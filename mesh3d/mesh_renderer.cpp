@@ -145,22 +145,9 @@ void MeshRenderer::begin(const Camera3D& cam) {
     sg_apply_bindings(&bnd);
 }
 
-void MeshRenderer::draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, float yaw) {
+void MeshRenderer::draw_model(const Mat4& model, Rgba8 color) {
     Impl& d = *impl_;
     if (!d.ready) { return; }
-
-    // model = translate(center) * rotateY(yaw) * scale(2*half). Axis-aligned box
-    // faces, so scale preserves normal directions (the shader renormalizes).
-    const float c = std::cos(yaw), s = std::sin(yaw);
-    const float sx = half_extents.x * 2.0f, sy = half_extents.y * 2.0f, sz = half_extents.z * 2.0f;
-    Mat4 model{};
-    for (float& e : model.data) { e = 0.0f; }
-    model.data[0]  = c * sx;  model.data[2]  = -s * sx;
-    model.data[5]  = sy;
-    model.data[8]  = s * sz;  model.data[10] = c * sz;
-    model.data[12] = center.x; model.data[13] = center.y; model.data[14] = center.z;
-    model.data[15] = 1.0f;
-
     const Mat4 mvp = d.viewproj * model;
     float vsu[32];
     for (int i = 0; i < 16; ++i) { vsu[i] = mvp.data[i]; vsu[16 + i] = model.data[i]; }
@@ -173,6 +160,36 @@ void MeshRenderer::draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 
     sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &fr);
 
     sg_draw(0, 36, 1);
+}
+
+void MeshRenderer::draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, float yaw) {
+    // model = translate * rotateY(yaw) * scale(2*half). Axis-aligned box faces, so
+    // scale preserves normal directions (the shader renormalizes).
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float sx = half_extents.x * 2.0f, sy = half_extents.y * 2.0f, sz = half_extents.z * 2.0f;
+    Mat4 model{};
+    for (float& e : model.data) { e = 0.0f; }
+    model.data[0] = c * sx;  model.data[2] = -s * sx;
+    model.data[5] = sy;
+    model.data[8] = s * sz;  model.data[10] = c * sz;
+    model.data[12] = center.x; model.data[13] = center.y; model.data[14] = center.z; model.data[15] = 1.0f;
+    draw_model(model, color);
+}
+
+void MeshRenderer::draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, const Quat& rot) {
+    // model = translate * R(quat) * scale(2*half).
+    const float x = rot.x, y = rot.y, z = rot.z, w = rot.w;
+    const float sx = half_extents.x * 2.0f, sy = half_extents.y * 2.0f, sz = half_extents.z * 2.0f;
+    const float r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - w * z), r02 = 2 * (x * z + w * y);
+    const float r10 = 2 * (x * y + w * z), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - w * x);
+    const float r20 = 2 * (x * z - w * y), r21 = 2 * (y * z + w * x), r22 = 1 - 2 * (x * x + y * y);
+    Mat4 model{};
+    for (float& e : model.data) { e = 0.0f; }
+    model.data[0] = sx * r00; model.data[1] = sx * r10; model.data[2] = sx * r20;   // col0
+    model.data[4] = sy * r01; model.data[5] = sy * r11; model.data[6] = sy * r21;   // col1
+    model.data[8] = sz * r02; model.data[9] = sz * r12; model.data[10] = sz * r22;  // col2
+    model.data[12] = center.x; model.data[13] = center.y; model.data[14] = center.z; model.data[15] = 1.0f;
+    draw_model(model, color);
 }
 
 } // namespace okn::render::mesh3d

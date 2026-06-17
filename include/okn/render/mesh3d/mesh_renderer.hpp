@@ -9,12 +9,14 @@
 #include <memory>
 
 #include <okn/math/algebra/vec3.hpp>
+#include <okn/math/algebra/quat.hpp>
 #include <okn/render/mesh3d/camera3d.hpp>
 #include <okn/render/sprite2d/image.hpp>   // Rgba8
 
 namespace okn::render::mesh3d {
 
 using okn::math::Vec3;
+using okn::math::Quat;
 using okn::render::sprite2d::Rgba8;
 
 class MeshRenderer {
@@ -37,8 +39,11 @@ public:
     // One lit cube scaled to [center +/- half_extents], optionally yaw-rotated about
     // Y (radians), tinted by color.
     void draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, float yaw = 0.0f);
+    // Full-orientation variant (for tilted/sagging bodies — bridge planks, etc.).
+    void draw_box(const Vec3& center, const Vec3& half_extents, Rgba8 color, const Quat& rot);
 
 private:
+    void draw_model(const okn::math::Mat4& model, Rgba8 color);   // upload + draw the cube
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
