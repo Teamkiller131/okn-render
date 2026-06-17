@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 
 #include <okn/render/slice/slice_world.hpp>
+#include <okn/render/slice/scene_io.hpp>
 #include <okn/render/slice/hud_bridge.hpp>
 #include <okn/render/sprite2d/software_renderer.hpp>
 #include <okn/audio/decode/wav_decoder.hpp>
@@ -161,4 +162,49 @@ TEST_CASE("slice: software-render the scene + HUD to a BMP artifact") {
     SoftwareRenderer::render(fb, hud_camera(256, 256), hud.build());
 
     CHECK(fb.save_bmp("slice_scene.bmp"));
+}
+
+// ── P5/P8: native binary scene save/load ──────────────────────────────────────
+TEST_CASE("slice scene_io: binary save/load round-trips entities + bodies") {
+    SliceWorld a;
+    a.spawn_ground({0.0f, -10.0f}, {200.0f, 20.0f}, rgba(100, 140, 90));
+    a.spawn_player({-4.0f, 5.0f}, {16.0f, 16.0f}, rgba(240, 240, 255));
+    a.spawn_dynamic({3.0f, 8.0f}, {14.0f, 14.0f}, rgba(220, 120, 60));
+
+    const std::vector<okn::math::u8> bytes = save_scene(a);
+    CHECK(bytes.size() > 8);
+
+    SliceWorld b;
+    CHECK(load_scene(b, bytes));
+
+    int na = 0, nb = 0;
+    for (auto [e, t, s] : a.ecs().query<Transform2D, SpriteComp>()) { (void)e; (void)t; (void)s; ++na; }
+    for (auto [e, t, s] : b.ecs().query<Transform2D, SpriteComp>()) { (void)e; (void)t; (void)s; ++nb; }
+    CHECK(na == 3);
+    CHECK(nb == 3);
+
+    int players = 0, dynamics = 0;
+    auto& bp = b.physics();
+    for (auto [e, t, bc] : b.ecs().query<Transform2D, BodyComp>()) {
+        (void)t;
+        if (b.ecs().has_component<PlayerTag>(e)) { ++players; }
+        if (auto* rb = bp.get_body(bc->body_id)) {
+            if (rb->type == okn::physics::BodyType::kDynamic) { ++dynamics; }
+        }
+    }
+    CHECK(players == 1);
+    CHECK(dynamics == 2);   // the player + the dynamic box (ground is static)
+
+    bool found_player_size = false;
+    for (auto [e, t, s] : b.ecs().query<Transform2D, SpriteComp>()) {
+        (void)e; (void)s;
+        if (t->size.x == approx(16.0f) && t->size.y == approx(16.0f)) { found_player_size = true; }
+    }
+    CHECK(found_player_size);
+}
+
+TEST_CASE("slice scene_io: rejects malformed data") {
+    SliceWorld w;
+    CHECK_FALSE(load_scene(w, {}));
+    CHECK_FALSE(load_scene(w, std::vector<okn::math::u8>{1, 2, 3, 4, 5, 6, 7, 8}));
 }
