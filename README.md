@@ -1,5 +1,28 @@
 # okn-render (OmniKillerNexus Render Module)
 
+> ## ⚠️ Status / 状态 (2026-06-23)
+>
+> **The feature list below is the design vision, not the shipped state.** Read it
+> as the roadmap for the native backend, not a description of working code.
+>
+> - **What actually works (and is in the CI gate):** the **2D sprite path**
+>   (`sprite2d/`, software + sokol GPU backend), the **3D mesh path** (`mesh3d/`),
+>   and the **vertical slice** (`slice/`, ECS+physics+sprite+UI+audio). These are
+>   the real, tested render routes — see the `okn-render2d`, `okn-render2d-gpu`,
+>   and `okn-slice` suites.
+> - **The native backend** (`src/` + `gpu/`: D3D12 / Vulkan / Metal / OpenGL,
+>   render graph, PBR, the pipelines/lighting/post-FX/RT features listed below) is
+>   **scaffolding**: it compiles (`okn-render.lib`) but the device/queue/swapchain/
+>   PSO/render-graph implementations are placeholders, and it is **not** the default
+>   render path. Per [ADR-0003/0005](../../docs/DECISIONS.md) (buy-vs-build) the
+>   engine ships on **sokol**; finishing the hand-written native stack is a
+>   deliberately-deferred fork ([COMPLETION_PLAN.md](../../docs/COMPLETION_PLAN.md)
+>   Phase C1), not a default to rely on.
+>
+> 下面的功能清单是**设计目标**而非已实现状态。真正可用并在 CI 中验证的是 2D 精灵、
+> 3D 网格与垂直切片路径（基于 sokol + 软件后端）；原生 D3D12/Vulkan/Metal/GL 后端为
+> 占位脚手架，可编译但非默认渲染路径（按 ADR-0003/0005，引擎以 sokol 出货）。
+
 `okn-render` 提供跨平台可切换后端（D3D12/Vulkan/Metal/OpenGL），多队列与多线程命令录制，Render Graph 自动 barrier/资源别名，PBR 材质与跨编译着色器系统，Forward/Forward+/Clustered/Deferred 多管线，光照与阴影、后处理、可见性/剔除、流式资源、计算/RT 占位，以及与 okn-asset / okn-platform / okn-ecs / okn-physics 的集成。优先支持 Windows/Linux/macOS，iOS/Android 为占位路径。
 
 ## 功能概览
