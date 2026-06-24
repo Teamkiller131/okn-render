@@ -12,12 +12,16 @@
 >   and `okn-slice` suites.
 > - **The native backend** (`src/` + `gpu/`: D3D12 / Vulkan / Metal / OpenGL,
 >   render graph, PBR, the pipelines/lighting/post-FX/RT features listed below) is
->   **scaffolding**: it compiles (`okn-render.lib`) but the device/queue/swapchain/
->   PSO/render-graph implementations are placeholders, and it is **not** the default
->   render path. Per [ADR-0003/0005](../../docs/DECISIONS.md) (buy-vs-build) the
->   engine ships on **sokol**; finishing the hand-written native stack is a
->   deliberately-deferred fork ([COMPLETION_PLAN.md](../../docs/COMPLETION_PLAN.md)
->   Phase C1), not a default to rely on.
+>   **partial**: device/command-queue/swapchain bring-up is real, and the D3D12
+>   backend now does a **verified minimal render** — `render_clear_readback()`
+>   records a real GPU command list (RTV, clear, barrier, copy) and reads the exact
+>   pixels back (gate suite `okn-render-native`, WARP fallback so it runs headless).
+>   But it is still **not a full backend** (no PSO/shader/draw pipeline, the render
+>   graph isn't wired to GPU command recording, ~82 src files are empty placeholders)
+>   and it is **not** the default render path. Per [ADR-0003/0005](../../docs/DECISIONS.md)
+>   the engine ships on **sokol** (the 2D sprite / 3D mesh / slice routes); finishing
+>   the hand-written native stack is a deliberately-deferred fork
+>   ([COMPLETION_PLAN.md](../../docs/COMPLETION_PLAN.md) Phase C1).
 >
 > 下面的功能清单是**设计目标**而非已实现状态。真正可用并在 CI 中验证的是 2D 精灵、
 > 3D 网格与垂直切片路径（基于 sokol + 软件后端）；原生 D3D12/Vulkan/Metal/GL 后端为
