@@ -187,6 +187,57 @@ TEST_CASE("D3D12BackendDevice - offscreen clear renders to readback") {
 #endif
 }
 
+TEST_CASE("D3D12BackendDevice - draws a triangle (rasterized geometry, readback)") {
+#ifdef _WIN32
+    D3D12BackendFactory factory;
+    BackendCreateInfo info{};
+    info.enable_debug = false;
+    auto device = factory.create_device(info);
+    if (!device) {
+        MESSAGE("no D3D12 device (headless/no GPU) — skipping triangle draw test");
+        return;
+    }
+    auto* d3d = dynamic_cast<D3D12BackendDevice*>(device.get());
+    REQUIRE(d3d != nullptr);
+
+    constexpr u32 W = 64;
+    constexpr u32 H = 64;
+    std::vector<u8> px;
+    // Draw a (1.0,0.5,0.25) triangle covering the center over a black background.
+    const bool ok = d3d->render_triangle_readback(1.0f, 0.5f, 0.25f, 1.0f, W, H, px);
+    REQUIRE(ok);                                       // full draw pipeline executed
+    REQUIRE(px.size() == static_cast<std::size_t>(W) * H * 4);
+
+    auto at = [&](u32 x, u32 y) -> const u8* {
+        return &px[(static_cast<std::size_t>(y) * W + x) * 4];
+    };
+
+    // Center is inside the triangle -> the triangle color.
+    const u8* c = at(W / 2, H / 2);
+    CHECK(std::abs(static_cast<int>(c[0]) - 255) <= 2);
+    CHECK(std::abs(static_cast<int>(c[1]) - 128) <= 2);
+    CHECK(std::abs(static_cast<int>(c[2]) - 64) <= 2);
+    CHECK(c[3] == 255);
+
+    // Top corners are outside the (center-apex) triangle -> black background.
+    const u8* tl = at(0, 0);
+    const u8* tr = at(W - 1, 0);
+    CHECK((tl[0] == 0 && tl[1] == 0 && tl[2] == 0));
+    CHECK((tr[0] == 0 && tr[1] == 0 && tr[2] == 0));
+
+    // The image contains BOTH triangle and background — geometry was actually drawn,
+    // not a uniform fill.
+    bool has_tri = false;
+    bool has_bg = false;
+    for (std::size_t i = 0; i < px.size(); i += 4) {
+        if (px[i] > 200) { has_tri = true; }
+        if (px[i] == 0 && px[i + 1] == 0 && px[i + 2] == 0) { has_bg = true; }
+    }
+    CHECK(has_tri);
+    CHECK(has_bg);
+#endif
+}
+
 TEST_CASE("VulkanBackendFactory - device creation") {
 #if defined(OKN_RENDER_ENABLE_VULKAN)
     VulkanBackendFactory factory;

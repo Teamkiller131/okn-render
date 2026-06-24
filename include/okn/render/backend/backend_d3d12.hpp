@@ -27,6 +27,15 @@ public:
                                              u32 width, u32 height,
                                              std::vector<u8>& out_rgba) -> bool;
 
+    // Rasterizes a solid-color triangle (covering the center) over a black-cleared
+    // background to an offscreen target and reads the pixels back. Exercises the
+    // full draw path — a root signature, a PSO built from runtime-compiled HLSL, a
+    // vertex buffer and DrawInstanced — proving the native backend draws geometry,
+    // not just clears. The triangle is (r,g,b,a). False on any failure.
+    [[nodiscard]] auto render_triangle_readback(f32 r, f32 g, f32 b, f32 a,
+                                                u32 width, u32 height,
+                                                std::vector<u8>& out_rgba) -> bool;
+
 private:
     friend class D3D12BackendFactory;
     class Impl;

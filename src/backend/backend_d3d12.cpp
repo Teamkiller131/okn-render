@@ -7,10 +7,12 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
+#include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <cstring>
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "d3dcompiler.lib")
 
 using Microsoft::WRL::ComPtr;
 
@@ -153,6 +155,217 @@ auto D3D12BackendDevice::render_clear_readback(f32 r, f32 g, f32 b, f32 a,
         // ── map + un-pad rows into out_rgba ──
         void* mapped = nullptr;
         D3D12_RANGE read_range{0, static_cast<SIZE_T>(total_bytes)};
+        if (FAILED(readback->Map(0, &read_range, &mapped))) { break; }
+        out_rgba.resize(static_cast<std::size_t>(width) * height * 4);
+        const auto* bytes = static_cast<const u8*>(mapped);
+        const u32 row_pitch = footprint.Footprint.RowPitch;
+        for (u32 y = 0; y < height; ++y) {
+            std::memcpy(out_rgba.data() + static_cast<std::size_t>(y) * width * 4,
+                        bytes + static_cast<std::size_t>(y) * row_pitch,
+                        static_cast<std::size_t>(width) * 4);
+        }
+        const D3D12_RANGE no_write{0, 0};
+        readback->Unmap(0, &no_write);
+        ok = true;
+    } while (false);
+
+    CloseHandle(evt);
+    return ok;
+}
+
+auto D3D12BackendDevice::render_triangle_readback(f32 r, f32 g, f32 b, f32 a,
+                                                  u32 width, u32 height,
+                                                  std::vector<u8>& out_rgba) -> bool {
+    out_rgba.clear();
+    if (!pimpl_->valid || !pimpl_->device || width == 0 || height == 0) { return false; }
+    ID3D12Device5* dev = pimpl_->device.Get();
+    const DXGI_FORMAT fmt = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    // ── compile the hello-triangle shaders at runtime ──
+    static const char kHLSL[] =
+        "struct VSIn  { float2 pos : POSITION; float4 col : COLOR; };\n"
+        "struct VSOut { float4 pos : SV_POSITION; float4 col : COLOR; };\n"
+        "VSOut VSMain(VSIn i){ VSOut o; o.pos = float4(i.pos, 0, 1); o.col = i.col; return o; }\n"
+        "float4 PSMain(VSOut i) : SV_TARGET { return i.col; }\n";
+    ComPtr<ID3DBlob> vs, ps, err;
+    if (FAILED(D3DCompile(kHLSL, sizeof(kHLSL) - 1, "tri", nullptr, nullptr, "VSMain", "vs_5_0", 0, 0, &vs, &err))) { return false; }
+    if (FAILED(D3DCompile(kHLSL, sizeof(kHLSL) - 1, "tri", nullptr, nullptr, "PSMain", "ps_5_0", 0, 0, &ps, &err))) { return false; }
+
+    // ── command queue + fence + event ──
+    ComPtr<ID3D12CommandQueue> queue;
+    D3D12_COMMAND_QUEUE_DESC qdesc{};
+    qdesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(dev->CreateCommandQueue(&qdesc, IID_PPV_ARGS(&queue)))) { return false; }
+    ComPtr<ID3D12Fence> fence;
+    if (FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) { return false; }
+    HANDLE evt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (evt == nullptr) { return false; }
+
+    bool ok = false;
+    do {
+        // ── empty root signature (input-assembler only) ──
+        D3D12_ROOT_SIGNATURE_DESC rs_desc{};
+        rs_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+        ComPtr<ID3DBlob> rs_blob;
+        if (FAILED(D3D12SerializeRootSignature(&rs_desc, D3D_ROOT_SIGNATURE_VERSION_1, &rs_blob, &err))) { break; }
+        ComPtr<ID3D12RootSignature> root_sig;
+        if (FAILED(dev->CreateRootSignature(0, rs_blob->GetBufferPointer(), rs_blob->GetBufferSize(),
+                IID_PPV_ARGS(&root_sig)))) { break; }
+
+        // ── pipeline state (input layout + shaders + RTV format) ──
+        D3D12_INPUT_ELEMENT_DESC layout[] = {
+            {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+            {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        };
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = root_sig.Get();
+        pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+        pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+        pso.InputLayout = {layout, 2};
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  // winding-independent
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pso.DepthStencilState.DepthEnable = FALSE;
+        pso.DepthStencilState.StencilEnable = FALSE;
+        pso.SampleMask = UINT_MAX;
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.NumRenderTargets = 1;
+        pso.RTVFormats[0] = fmt;
+        pso.SampleDesc.Count = 1;
+        ComPtr<ID3D12PipelineState> pipeline;
+        if (FAILED(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline)))) { break; }
+
+        // ── vertex buffer: a triangle covering the center, all one color ──
+        struct Vtx { float pos[2]; float col[4]; };
+        const Vtx verts[3] = {
+            {{-0.8f, -0.8f}, {r, g, b, a}},
+            {{0.8f, -0.8f}, {r, g, b, a}},
+            {{0.0f, 0.8f}, {r, g, b, a}},
+        };
+        const UINT vb_size = sizeof(verts);
+        D3D12_HEAP_PROPERTIES upload_heap{};
+        upload_heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC vb_desc{};
+        vb_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        vb_desc.Width = vb_size;
+        vb_desc.Height = 1;
+        vb_desc.DepthOrArraySize = 1;
+        vb_desc.MipLevels = 1;
+        vb_desc.Format = DXGI_FORMAT_UNKNOWN;
+        vb_desc.SampleDesc.Count = 1;
+        vb_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> vb;
+        if (FAILED(dev->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &vb_desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&vb)))) { break; }
+        void* vb_mapped = nullptr;
+        const D3D12_RANGE no_read{0, 0};
+        if (FAILED(vb->Map(0, &no_read, &vb_mapped))) { break; }
+        std::memcpy(vb_mapped, verts, vb_size);
+        vb->Unmap(0, nullptr);
+        D3D12_VERTEX_BUFFER_VIEW vbv{};
+        vbv.BufferLocation = vb->GetGPUVirtualAddress();
+        vbv.SizeInBytes = vb_size;
+        vbv.StrideInBytes = sizeof(Vtx);
+
+        // ── offscreen render target + RTV ──
+        D3D12_HEAP_PROPERTIES default_heap{};
+        default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC rt_desc{};
+        rt_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rt_desc.Width = width;
+        rt_desc.Height = height;
+        rt_desc.DepthOrArraySize = 1;
+        rt_desc.MipLevels = 1;
+        rt_desc.Format = fmt;
+        rt_desc.SampleDesc.Count = 1;
+        rt_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE clear_value{};
+        clear_value.Format = fmt;  // black
+        ComPtr<ID3D12Resource> rt;
+        if (FAILED(dev->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &rt_desc,
+                D3D12_RESOURCE_STATE_RENDER_TARGET, &clear_value, IID_PPV_ARGS(&rt)))) { break; }
+        D3D12_DESCRIPTOR_HEAP_DESC rtv_heap_desc{};
+        rtv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        rtv_heap_desc.NumDescriptors = 1;
+        ComPtr<ID3D12DescriptorHeap> rtv_heap;
+        if (FAILED(dev->CreateDescriptorHeap(&rtv_heap_desc, IID_PPV_ARGS(&rtv_heap)))) { break; }
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        dev->CreateRenderTargetView(rt.Get(), nullptr, rtv);
+
+        // ── readback layout + buffer ──
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+        UINT num_rows = 0;
+        UINT64 row_bytes = 0;
+        UINT64 total_bytes = 0;
+        dev->GetCopyableFootprints(&rt_desc, 0, 1, 0, &footprint, &num_rows, &row_bytes, &total_bytes);
+        D3D12_HEAP_PROPERTIES readback_heap{};
+        readback_heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC buf_desc{};
+        buf_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buf_desc.Width = total_bytes;
+        buf_desc.Height = 1;
+        buf_desc.DepthOrArraySize = 1;
+        buf_desc.MipLevels = 1;
+        buf_desc.Format = DXGI_FORMAT_UNKNOWN;
+        buf_desc.SampleDesc.Count = 1;
+        buf_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> readback;
+        if (FAILED(dev->CreateCommittedResource(&readback_heap, D3D12_HEAP_FLAG_NONE, &buf_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)))) { break; }
+
+        // ── command allocator + list ──
+        ComPtr<ID3D12CommandAllocator> alloc;
+        if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)))) { break; }
+        ComPtr<ID3D12GraphicsCommandList> cmd;
+        if (FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr,
+                IID_PPV_ARGS(&cmd)))) { break; }
+
+        // ── record: clear black -> draw the triangle -> copy to readback ──
+        const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        cmd->ClearRenderTargetView(rtv, black, 0, nullptr);
+        cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        const D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        cmd->RSSetViewports(1, &vp);
+        cmd->RSSetScissorRects(1, &scissor);
+        cmd->SetGraphicsRootSignature(root_sig.Get());
+        cmd->SetPipelineState(pipeline.Get());
+        cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        cmd->IASetVertexBuffers(0, 1, &vbv);
+        cmd->DrawInstanced(3, 1, 0, 0);
+
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = rt.Get();
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        barrier.Transition.Subresource = 0;
+        cmd->ResourceBarrier(1, &barrier);
+
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = readback.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint = footprint;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = rt.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.SubresourceIndex = 0;
+        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        if (FAILED(cmd->Close())) { break; }
+
+        // ── execute + wait ──
+        ID3D12CommandList* lists[] = {cmd.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        if (FAILED(queue->Signal(fence.Get(), 1))) { break; }
+        if (fence->GetCompletedValue() < 1) {
+            fence->SetEventOnCompletion(1, evt);
+            WaitForSingleObject(evt, INFINITE);
+        }
+
+        // ── map + un-pad rows ──
+        void* mapped = nullptr;
+        const D3D12_RANGE read_range{0, static_cast<SIZE_T>(total_bytes)};
         if (FAILED(readback->Map(0, &read_range, &mapped))) { break; }
         out_rgba.resize(static_cast<std::size_t>(width) * height * 4);
         const auto* bytes = static_cast<const u8*>(mapped);
