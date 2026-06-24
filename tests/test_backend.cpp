@@ -6,6 +6,9 @@
 #include <okn/render/backend/backend_null.hpp>
 #include <okn/render/backend/backend_gl.hpp>
 
+#include <cstdlib>
+#include <vector>
+
 namespace okn::render {
 namespace {
 
@@ -143,6 +146,44 @@ TEST_CASE("D3D12BackendFactory - device creation") {
     } else {
         MESSAGE("D3D12 device creation failed (no GPU available) — skipping queue test");
     }
+#endif
+}
+
+TEST_CASE("D3D12BackendDevice - offscreen clear renders to readback") {
+#ifdef _WIN32
+    D3D12BackendFactory factory;
+    BackendCreateInfo info{};
+    info.enable_debug = false;
+    auto device = factory.create_device(info);
+    if (!device) {
+        MESSAGE("no D3D12 device (headless/no GPU) — skipping offscreen-clear render test");
+        return;
+    }
+    auto* d3d = dynamic_cast<D3D12BackendDevice*>(device.get());
+    REQUIRE(d3d != nullptr);
+
+    // Render a known clear color to an 8x8 offscreen target and read it back.
+    std::vector<u8> px;
+    const bool ok = d3d->render_clear_readback(1.0f, 0.5f, 0.25f, 1.0f, 8, 8, px);
+    REQUIRE(ok);                            // real GPU command list executed
+    REQUIRE(px.size() == 8u * 8u * 4u);
+
+    // R8G8B8A8_UNORM: 1.0->255, 0.5->~128, 0.25->~64, 1.0->255 (±2 for rounding).
+    CHECK(std::abs(static_cast<int>(px[0]) - 255) <= 2);
+    CHECK(std::abs(static_cast<int>(px[1]) - 128) <= 2);
+    CHECK(std::abs(static_cast<int>(px[2]) - 64) <= 2);
+    CHECK(px[3] == 255);
+
+    // The whole target is the uniform clear color.
+    bool uniform = true;
+    for (std::size_t i = 0; i < 64; ++i) {
+        if (px[i * 4 + 0] != px[0] || px[i * 4 + 1] != px[1] ||
+            px[i * 4 + 2] != px[2] || px[i * 4 + 3] != px[3]) {
+            uniform = false;
+            break;
+        }
+    }
+    CHECK(uniform);
 #endif
 }
 

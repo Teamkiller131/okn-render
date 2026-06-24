@@ -8,6 +8,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <cstring>
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
 
@@ -36,6 +37,138 @@ D3D12BackendDevice::~D3D12BackendDevice() = default;
 
 auto D3D12BackendDevice::is_valid() const noexcept -> bool {
     return pimpl_->valid;
+}
+
+auto D3D12BackendDevice::render_clear_readback(f32 r, f32 g, f32 b, f32 a,
+                                               u32 width, u32 height,
+                                               std::vector<u8>& out_rgba) -> bool {
+    out_rgba.clear();
+    if (!pimpl_->valid || !pimpl_->device || width == 0 || height == 0) { return false; }
+    ID3D12Device5* dev = pimpl_->device.Get();
+    const DXGI_FORMAT fmt = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    // ── command queue + fence + event ──
+    ComPtr<ID3D12CommandQueue> queue;
+    D3D12_COMMAND_QUEUE_DESC qdesc{};
+    qdesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(dev->CreateCommandQueue(&qdesc, IID_PPV_ARGS(&queue)))) { return false; }
+    ComPtr<ID3D12Fence> fence;
+    if (FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) { return false; }
+    HANDLE evt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (evt == nullptr) { return false; }
+
+    bool ok = false;
+    do {
+        // ── offscreen render target (starts in RENDER_TARGET; optimized clear = color) ──
+        D3D12_HEAP_PROPERTIES default_heap{};
+        default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC rt_desc{};
+        rt_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rt_desc.Width = width;
+        rt_desc.Height = height;
+        rt_desc.DepthOrArraySize = 1;
+        rt_desc.MipLevels = 1;
+        rt_desc.Format = fmt;
+        rt_desc.SampleDesc.Count = 1;
+        rt_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rt_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE clear_value{};
+        clear_value.Format = fmt;
+        clear_value.Color[0] = r; clear_value.Color[1] = g;
+        clear_value.Color[2] = b; clear_value.Color[3] = a;
+        ComPtr<ID3D12Resource> rt;
+        if (FAILED(dev->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &rt_desc,
+                D3D12_RESOURCE_STATE_RENDER_TARGET, &clear_value, IID_PPV_ARGS(&rt)))) { break; }
+
+        // ── RTV heap + view ──
+        D3D12_DESCRIPTOR_HEAP_DESC rtv_heap_desc{};
+        rtv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        rtv_heap_desc.NumDescriptors = 1;
+        ComPtr<ID3D12DescriptorHeap> rtv_heap;
+        if (FAILED(dev->CreateDescriptorHeap(&rtv_heap_desc, IID_PPV_ARGS(&rtv_heap)))) { break; }
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        dev->CreateRenderTargetView(rt.Get(), nullptr, rtv);
+
+        // ── readback layout + buffer (D3D12 pads each row to 256 bytes) ──
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+        UINT num_rows = 0;
+        UINT64 row_bytes = 0;
+        UINT64 total_bytes = 0;
+        dev->GetCopyableFootprints(&rt_desc, 0, 1, 0, &footprint, &num_rows, &row_bytes, &total_bytes);
+
+        D3D12_HEAP_PROPERTIES readback_heap{};
+        readback_heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC buf_desc{};
+        buf_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buf_desc.Width = total_bytes;
+        buf_desc.Height = 1;
+        buf_desc.DepthOrArraySize = 1;
+        buf_desc.MipLevels = 1;
+        buf_desc.Format = DXGI_FORMAT_UNKNOWN;
+        buf_desc.SampleDesc.Count = 1;
+        buf_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> readback;
+        if (FAILED(dev->CreateCommittedResource(&readback_heap, D3D12_HEAP_FLAG_NONE, &buf_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)))) { break; }
+
+        // ── command allocator + list ──
+        ComPtr<ID3D12CommandAllocator> alloc;
+        if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)))) { break; }
+        ComPtr<ID3D12GraphicsCommandList> cmd;
+        if (FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr,
+                IID_PPV_ARGS(&cmd)))) { break; }
+
+        // ── record: clear -> barrier to COPY_SOURCE -> copy texture to readback ──
+        const float color[4] = {r, g, b, a};
+        cmd->ClearRenderTargetView(rtv, color, 0, nullptr);
+
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = rt.Get();
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        barrier.Transition.Subresource = 0;
+        cmd->ResourceBarrier(1, &barrier);
+
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = readback.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint = footprint;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = rt.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.SubresourceIndex = 0;
+        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        if (FAILED(cmd->Close())) { break; }
+
+        // ── execute + wait ──
+        ID3D12CommandList* lists[] = {cmd.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        if (FAILED(queue->Signal(fence.Get(), 1))) { break; }
+        if (fence->GetCompletedValue() < 1) {
+            fence->SetEventOnCompletion(1, evt);
+            WaitForSingleObject(evt, INFINITE);
+        }
+
+        // ── map + un-pad rows into out_rgba ──
+        void* mapped = nullptr;
+        D3D12_RANGE read_range{0, static_cast<SIZE_T>(total_bytes)};
+        if (FAILED(readback->Map(0, &read_range, &mapped))) { break; }
+        out_rgba.resize(static_cast<std::size_t>(width) * height * 4);
+        const auto* bytes = static_cast<const u8*>(mapped);
+        const u32 row_pitch = footprint.Footprint.RowPitch;
+        for (u32 y = 0; y < height; ++y) {
+            std::memcpy(out_rgba.data() + static_cast<std::size_t>(y) * width * 4,
+                        bytes + static_cast<std::size_t>(y) * row_pitch,
+                        static_cast<std::size_t>(width) * 4);
+        }
+        const D3D12_RANGE no_write{0, 0};
+        readback->Unmap(0, &no_write);
+        ok = true;
+    } while (false);
+
+    CloseHandle(evt);
+    return ok;
 }
 
 class D3D12BackendQueue::Impl {
@@ -141,25 +274,31 @@ namespace {
 
 auto create_d3d12_device(const BackendCreateInfo& info, ComPtr<ID3D12Device5>& device, ComPtr<IDXGIFactory7>& factory) -> bool {
     (void)info;
-    HRESULT hr = CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_PPV_ARGS(&factory));
-    if (FAILED(hr)) {
-        hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
-    }
-    if (FAILED(hr)) return false;
+    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) { return false; }
 
+    // Prefer a hardware adapter at the D3D12 floor (FL 11_0) so any D3D12-capable
+    // GPU qualifies — not just FL 12.1 parts (the old requirement, which failed on
+    // most GPUs).
     ComPtr<IDXGIAdapter1> adapter;
     for (u32 i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
         DXGI_ADAPTER_DESC1 desc{};
         adapter->GetDesc1(&desc);
-        if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
-            adapter.Reset();
-            continue;
+        if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+            SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+            return true;
         }
-        hr = D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(&device));
-        if (SUCCEEDED(hr)) break;
         adapter.Reset();
     }
-    return device != nullptr;
+
+    // Fall back to WARP (the conformant software rasterizer Windows always ships)
+    // so the backend still comes up — and renders correctly — on a machine or
+    // session with no usable hardware D3D12 adapter (e.g. headless CI).
+    ComPtr<IDXGIAdapter1> warp;
+    if (SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) &&
+        SUCCEEDED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+        return true;
+    }
+    return false;
 }
 
 auto create_d3d12_command_queue(ID3D12Device5* device, ComPtr<ID3D12CommandQueue>& queue, ComPtr<ID3D12Fence>& fence, u64& fence_value, HANDLE& fence_event) -> bool {

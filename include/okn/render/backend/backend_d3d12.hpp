@@ -2,6 +2,7 @@
 
 #include <okn/render/backend/backend.hpp>
 #include <memory>
+#include <vector>
 
 #ifdef _WIN32
 
@@ -15,6 +16,16 @@ public:
     D3D12BackendDevice& operator=(const D3D12BackendDevice&) = delete;
 
     [[nodiscard]] auto is_valid() const noexcept -> bool override;
+
+    // Minimal real render path: clear an offscreen R8G8B8A8_UNORM target to
+    // (r,g,b,a), copy it to a CPU-readable buffer, and return the un-padded RGBA
+    // pixels (width*height*4 bytes). Records and executes real GPU work (command
+    // allocator/list, RTV, resource barriers, clear, copy, fence) with no window
+    // — proof the native D3D12 backend can render. False if the device is invalid
+    // or any D3D12 call fails.
+    [[nodiscard]] auto render_clear_readback(f32 r, f32 g, f32 b, f32 a,
+                                             u32 width, u32 height,
+                                             std::vector<u8>& out_rgba) -> bool;
 
 private:
     friend class D3D12BackendFactory;
