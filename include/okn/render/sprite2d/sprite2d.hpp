@@ -9,4 +9,5 @@
 #include <okn/render/sprite2d/camera2d.hpp>
 #include <okn/render/sprite2d/sprite.hpp>
 #include <okn/render/sprite2d/sprite_batch.hpp>
+#include <okn/render/sprite2d/atlas.hpp>
 #include <okn/render/sprite2d/software_renderer.hpp>

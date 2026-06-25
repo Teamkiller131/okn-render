@@ -151,3 +151,91 @@ TEST_CASE("sprite2d: render a small scene and save a BMP artifact") {
     CHECK(batch.sprite_count() == 3);
     CHECK(fb.save_bmp("sprite2d_scene.bmp"));   // artifact for visual inspection
 }
+
+TEST_CASE("atlas: packs sources without overlap and blits their pixels") {
+    Image a(4, 4, rgba(255, 0, 0));   // red
+    Image b(2, 6, rgba(0, 255, 0));   // green
+    Image c(3, 3, rgba(0, 0, 255));   // blue
+    const std::vector<const Image*> srcs{&a, &b, &c};
+
+    const AtlasResult res = build_atlas(srcs, 64, 1);
+    REQUIRE(res.ok);
+    REQUIRE(res.regions.size() == 3);
+
+    // Sizes preserved; every region sits inside the atlas.
+    CHECK(res.regions[0].w == 4); CHECK(res.regions[0].h == 4);
+    CHECK(res.regions[1].w == 2); CHECK(res.regions[1].h == 6);
+    for (const auto& r : res.regions) {
+        CHECK(r.x >= 0); CHECK(r.y >= 0);
+        CHECK(r.x + r.w <= res.atlas.width());
+        CHECK(r.y + r.h <= res.atlas.height());
+    }
+
+    // No two regions overlap.
+    auto overlap = [](const AtlasRegion& p, const AtlasRegion& q) {
+        return p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+    };
+    CHECK_FALSE(overlap(res.regions[0], res.regions[1]));
+    CHECK_FALSE(overlap(res.regions[0], res.regions[2]));
+    CHECK_FALSE(overlap(res.regions[1], res.regions[2]));
+
+    // The blit landed: each region's top-left atlas pixel is its source colour.
+    CHECK(res.atlas.at(res.regions[0].x, res.regions[0].y).r == 255);
+    CHECK(res.atlas.at(res.regions[1].x, res.regions[1].y).g == 255);
+    CHECK(res.atlas.at(res.regions[2].x, res.regions[2].y).b == 255);
+}
+
+TEST_CASE("atlas: uv rects are the normalized pixel rects") {
+    Image a(8, 8, rgba(255, 255, 255));
+    Image b(8, 8, rgba(128, 128, 128));
+    const std::vector<const Image*> srcs{&a, &b};
+
+    const AtlasResult res = build_atlas(srcs, 64, 0);   // no padding -> exact math
+    REQUIRE(res.ok);
+    const float w = static_cast<float>(res.atlas.width());
+    const float h = static_cast<float>(res.atlas.height());
+    for (const auto& r : res.regions) {
+        CHECK(r.uv_rect.x == approx(static_cast<float>(r.x) / w));
+        CHECK(r.uv_rect.y == approx(static_cast<float>(r.y) / h));
+        CHECK(r.uv_rect.z == approx(static_cast<float>(r.x + r.w) / w));
+        CHECK(r.uv_rect.w == approx(static_cast<float>(r.y + r.h) / h));
+    }
+}
+
+TEST_CASE("atlas: atlasing collapses N per-texture draws into one") {
+    // Three distinct textures => three draw groups (one draw each).
+    SpriteBatch unbatched;
+    Sprite s0; s0.texture_id = 11;
+    Sprite s1; s1.texture_id = 22;
+    Sprite s2; s2.texture_id = 33;
+    unbatched.add(s0); unbatched.add(s1); unbatched.add(s2);
+    CHECK(unbatched.build().size() == 3);
+
+    // Packed into one atlas: one shared texture_id + per-region uv => ONE draw group.
+    Image a(4, 4, rgba(255, 0, 0));
+    Image b(4, 4, rgba(0, 255, 0));
+    Image c(4, 4, rgba(0, 0, 255));
+    const std::vector<const Image*> srcs{&a, &b, &c};
+    const AtlasResult res = build_atlas(srcs, 64, 1);
+    REQUIRE(res.ok);
+
+    const u32 kAtlasTex = 7;
+    SpriteBatch batched;
+    for (std::size_t i = 0; i < srcs.size(); ++i) {
+        Sprite s;
+        s.texture_id = kAtlasTex;
+        s.uv_rect = res.regions[i].uv_rect;
+        batched.add(s);
+    }
+    const auto groups = batched.build();
+    CHECK(groups.size() == 1);                  // the payoff: 3 textures, 1 draw
+    CHECK(groups[0].texture_id == kAtlasTex);
+    CHECK(groups[0].indices.size() == 3 * 6);   // 3 quads in the single group
+}
+
+TEST_CASE("atlas: a source wider than the atlas is rejected") {
+    Image wide(100, 4, rgba(255, 255, 255));
+    const std::vector<const Image*> srcs{&wide};
+    const AtlasResult res = build_atlas(srcs, 64, 1);
+    CHECK_FALSE(res.ok);
+}
