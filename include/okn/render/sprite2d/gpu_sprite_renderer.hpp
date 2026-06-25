@@ -40,6 +40,12 @@ public:
     // Convenience for a single camera: begin_frame()+add()+end_frame().
     void draw(const Camera2D& cam, const std::vector<DrawGroup>& groups);
 
+    // Current STREAM-buffer capacities. They start at 8192 sprites' worth and
+    // GROW to fit a larger frame (see end_frame) instead of dropping it — exposed
+    // for diagnostics and tests.
+    [[nodiscard]] auto vertex_capacity() const noexcept -> int;
+    [[nodiscard]] auto index_capacity() const noexcept -> int;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

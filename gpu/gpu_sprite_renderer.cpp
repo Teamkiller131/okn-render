@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <vector>
 #include <cstdint>
+#include <cstdio>
 
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
@@ -22,8 +23,16 @@ struct GpuVertex {
     std::uint8_t r, g, b, a;
 };
 
-constexpr int kMaxVerts = 1 << 15;     // 32768 verts (8192 sprites)
-constexpr int kMaxIndices = 1 << 16;   // 65536 indices
+constexpr int kMaxVerts = 1 << 15;     // 32768 verts (8192 sprites) — initial capacity
+constexpr int kMaxIndices = 1 << 16;   // 65536 indices — initial capacity
+
+// Double `current` until it can hold `needed` (both > 0). Used to grow the STREAM
+// buffers to fit an over-large frame instead of dropping it.
+constexpr int grow_capacity(int current, int needed) {
+    int cap = current;
+    while (cap < needed) { cap *= 2; }
+    return cap;
+}
 
 // HLSL (D3D11). The dummy/GL backends ignore the source string. The MVP is
 // uploaded column-major and HLSL packs cbuffer matrices column-major by default,
@@ -67,6 +76,8 @@ struct GpuSpriteRenderer::Impl {
     std::vector<GpuVertex> vstage;
     std::vector<std::uint32_t> istage;
     std::vector<DrawCall> calls;
+    int vcap = kMaxVerts;    // current vertex-buffer capacity (grows to fit)
+    int icap = kMaxIndices;  // current index-buffer capacity (grows to fit)
     bool ready = false;
 };
 
@@ -165,6 +176,14 @@ auto GpuSpriteRenderer::ready() const noexcept -> bool {
     return impl_ && impl_->ready;
 }
 
+auto GpuSpriteRenderer::vertex_capacity() const noexcept -> int {
+    return impl_ ? impl_->vcap : 0;
+}
+
+auto GpuSpriteRenderer::index_capacity() const noexcept -> int {
+    return impl_ ? impl_->icap : 0;
+}
+
 void GpuSpriteRenderer::upload_texture(u32 texture_id, const Image& img) {
     if (texture_id == 0 || img.width() <= 0 || img.height() <= 0) { return; }
     Impl& d = *impl_;
@@ -215,9 +234,35 @@ void GpuSpriteRenderer::add(const Camera2D& cam, const std::vector<DrawGroup>& g
 void GpuSpriteRenderer::end_frame() {
     Impl& d = *impl_;
     if (!d.ready || d.vstage.empty()) { return; }
-    if (static_cast<int>(d.vstage.size()) > kMaxVerts ||
-        static_cast<int>(d.istage.size()) > kMaxIndices) {
-        return;  // overflow guard; a real engine would grow the buffers
+
+    // Grow the STREAM buffers to fit a large frame instead of silently dropping it.
+    // sokol STREAM buffers are fixed-size and can't be partially updated, so an
+    // over-capacity frame recreates them at the next power-of-two size and warns.
+    const int vneed = static_cast<int>(d.vstage.size());
+    const int ineed = static_cast<int>(d.istage.size());
+    if (vneed > d.vcap) {
+        const int newcap = grow_capacity(d.vcap, vneed);
+        std::fprintf(stderr, "[okn-render] sprite vertex buffer grew %d -> %d verts "
+                             "(frame staged %d)\n", d.vcap, newcap, vneed);
+        d.vcap = newcap;
+        sg_destroy_buffer(d.vbuf);
+        sg_buffer_desc vbd{};
+        vbd.size = sizeof(GpuVertex) * d.vcap;
+        vbd.type = SG_BUFFERTYPE_VERTEXBUFFER;
+        vbd.usage = SG_USAGE_STREAM;
+        d.vbuf = sg_make_buffer(&vbd);
+    }
+    if (ineed > d.icap) {
+        const int newcap = grow_capacity(d.icap, ineed);
+        std::fprintf(stderr, "[okn-render] sprite index buffer grew %d -> %d indices "
+                             "(frame staged %d)\n", d.icap, newcap, ineed);
+        d.icap = newcap;
+        sg_destroy_buffer(d.ibuf);
+        sg_buffer_desc ibd{};
+        ibd.size = sizeof(std::uint32_t) * d.icap;
+        ibd.type = SG_BUFFERTYPE_INDEXBUFFER;
+        ibd.usage = SG_USAGE_STREAM;
+        d.ibuf = sg_make_buffer(&ibd);
     }
 
     const sg_range vr{d.vstage.data(), d.vstage.size() * sizeof(GpuVertex)};

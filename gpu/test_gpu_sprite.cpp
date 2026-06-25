@@ -90,3 +90,55 @@ TEST_CASE("gpu sprite: drawing an empty batch is a no-op and stays valid") {
     }
     sg_shutdown();
 }
+
+TEST_CASE("gpu sprite: an over-capacity frame grows the buffers, never silently dropped") {
+    sg_desc desc{};
+    desc.logger.func = slog_func;
+    sg_setup(&desc);
+    REQUIRE(sg_isvalid());
+    {
+        GpuSpriteRenderer renderer;
+        renderer.init();
+        REQUIRE(renderer.ready());
+
+        // Initial capacity is 8192 sprites' worth (32768 verts / 65536 indices).
+        const int v0 = renderer.vertex_capacity();
+        const int i0 = renderer.index_capacity();
+        CHECK(v0 == (1 << 15));
+        CHECK(i0 == (1 << 16));
+
+        // 12000 sprites = 48000 verts / 72000 indices — overflows BOTH initial
+        // caps. The OLD end_frame() silently `return`ed here, drawing nothing.
+        SpriteBatch batch;
+        for (int n = 0; n < 12000; ++n) {
+            Sprite s;
+            s.position = {static_cast<float>(n % 200), static_cast<float>(n / 200)};
+            s.size = {1.0f, 1.0f};
+            s.color = rgba(200, 120, 60);
+            batch.add(s);
+        }
+        const auto groups = batch.build();
+
+        Camera2D cam; cam.center = {100, 30}; cam.viewport_w = 200; cam.viewport_h = 60;
+        sg_pass_action pa{};
+        pa.colors[0].load_action = SG_LOADACTION_CLEAR;
+
+        sg_begin_default_pass(&pa, 256, 256);
+        renderer.draw(cam, groups);
+        sg_end_pass();
+        sg_commit();
+
+        // The frame produced VALID GPU work (the sokol validation layer would have
+        // tripped on a buffer overrun) AND the buffers grew to hold it — proving
+        // the silent-frame-drop landmine is gone.
+        REQUIRE(sg_isvalid());
+        CHECK(renderer.vertex_capacity() >= 48000);
+        CHECK(renderer.index_capacity() >= 72000);
+        CHECK(renderer.vertex_capacity() > v0);
+        CHECK(renderer.index_capacity() > i0);
+
+        renderer.shutdown();
+    }
+    sg_shutdown();
+    CHECK_FALSE(sg_isvalid());
+}
