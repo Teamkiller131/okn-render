@@ -78,6 +78,18 @@ public:
         return spawn_box(center, size, color, /*dynamic=*/true, /*player=*/true, tex);
     }
 
+    // Remove an entity and its physics body — the inverse of spawn_*. (The okn
+    // collision shape stays in shapes_, which is cheap and bounded.)
+    void despawn(Entity e) {
+        if (auto* bc = ecs_.get_component<BodyComp>(e)) {
+            if (bc->body_id != 0) {
+                phys_->destroy_body(bc->body_id);
+                if (bc->body_id == player_body_) { player_body_ = 0; player_ = Entity{}; }
+            }
+        }
+        ecs_.destroy_entity(e);
+    }
+
     // Set the player's horizontal speed (keeps vertical velocity from physics).
     void move_player(float vx) {
         if (player_body_ == 0) { return; }
