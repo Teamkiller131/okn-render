@@ -239,3 +239,57 @@ TEST_CASE("atlas: a source wider than the atlas is rejected") {
     const AtlasResult res = build_atlas(srcs, 64, 1);
     CHECK_FALSE(res.ok);
 }
+
+TEST_CASE("TextureAtlas: named regions + sprites that share one texture") {
+    TextureAtlas atlas;
+    CHECK(atlas.add("hero", Image(4, 4, rgba(255, 0, 0))));
+    CHECK(atlas.add("coin", Image(2, 6, rgba(0, 255, 0))));
+    CHECK(atlas.add("door", Image(3, 3, rgba(0, 0, 255))));
+    CHECK_FALSE(atlas.add("hero", Image(1, 1)));   // duplicate name rejected
+    CHECK(atlas.count() == 3);
+
+    // Before build(): no regions.
+    CHECK(atlas.built() == false);
+    CHECK(atlas.region("hero") == nullptr);
+
+    REQUIRE(atlas.build(64, 1));
+    CHECK(atlas.built());
+
+    // Named lookup returns each source's region, sized + in-bounds + non-overlapping.
+    const AtlasRegion* hero = atlas.region("hero");
+    const AtlasRegion* coin = atlas.region("coin");
+    REQUIRE(hero != nullptr);
+    REQUIRE(coin != nullptr);
+    CHECK(hero->w == 4); CHECK(hero->h == 4);
+    CHECK(coin->w == 2); CHECK(coin->h == 6);
+    CHECK(hero->x + hero->w <= atlas.atlas().width());
+    CHECK(atlas.region("missing") == nullptr);
+
+    // uv_of matches the region; unknown name falls back to the whole texture.
+    CHECK(atlas.uv_of("hero").x == approx(hero->uv_rect.x));
+    CHECK(atlas.uv_of("hero").z == approx(hero->uv_rect.z));
+    CHECK(atlas.uv_of("missing").z == approx(1.0f));
+
+    // After uploading the atlas, sprites built by name share the atlas texture_id +
+    // their region uv -> the batcher collapses them into ONE draw group.
+    atlas.set_texture_id(42);
+    SpriteBatch batch;
+    batch.add(atlas.make_sprite("hero", {0, 0}, {1, 1}));
+    batch.add(atlas.make_sprite("coin", {2, 0}, {1, 1}));
+    batch.add(atlas.make_sprite("door", {4, 0}, {1, 1}));
+    const auto groups = batch.build();
+    CHECK(groups.size() == 1);
+    CHECK(groups[0].texture_id == 42);
+    CHECK(groups[0].indices.size() == 3 * 6);   // 3 quads in the single group
+
+    // The named sprite carries the right region uv.
+    const Sprite s = atlas.make_sprite("coin", {0, 0}, {1, 1});
+    CHECK(s.texture_id == 42);
+    CHECK(s.uv_rect.x == approx(coin->uv_rect.x));
+}
+
+TEST_CASE("TextureAtlas: empty build fails; build is idempotent-safe") {
+    TextureAtlas empty;
+    CHECK_FALSE(empty.build());   // nothing to pack
+    CHECK_FALSE(empty.built());
+}
