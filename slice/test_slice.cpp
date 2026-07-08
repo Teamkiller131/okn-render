@@ -110,12 +110,15 @@ TEST_CASE("slice: HUD bridge turns okn-ui DrawCommands into sprites (y-flipped)"
     panel.rect = {8.0f, 8.0f, 120.0f, 24.0f}; panel.color = Color(0.1f, 0.1f, 0.12f, 1.0f);
     DrawCommand bar; bar.type = DrawCommand::Type::kRect;
     bar.rect = {12.0f, 12.0f, 80.0f, 12.0f}; bar.color = Color(0.85f, 0.2f, 0.2f, 1.0f);
-    DrawCommand label; label.type = DrawCommand::Type::kText; label.text = "HP";  // skipped
+    DrawCommand label; label.type = DrawCommand::Type::kText; label.text = "HP";
+    label.rect = {12.0f, 30.0f, 40.0f, 10.0f}; label.color = Color(1.0f, 1.0f, 1.0f, 1.0f);
     cmds = {panel, bar, label};
 
     SpriteBatch hud;
     append_hud(hud, cmds, /*screen_h=*/256.0f);
-    CHECK(hud.sprite_count() == 2);     // text command skipped
+    // 2 rects + the label via the engine bitmap font: "HP" = 11 ('H') + 10 ('P')
+    // filled glyph cells = 21 text quads.
+    CHECK(hud.sprite_count() == 2 + 21);
 
     const auto groups = hud.build();
     REQUIRE(groups.size() == 1);

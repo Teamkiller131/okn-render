@@ -10,6 +10,7 @@
 
 #include <okn/ui/ui_types.hpp>
 #include <okn/render/sprite2d/sprite_batch.hpp>
+#include <okn/render/sprite2d/bitmap_text.hpp>
 #include <okn/render/sprite2d/camera2d.hpp>
 
 namespace okn::render::slice {
@@ -33,13 +34,25 @@ using okn::render::sprite2d::Camera2D;
     return c;
 }
 
-// Append okn-ui rect/image DrawCommands as sprites. screen_h is used to flip the
-// y axis from UI (top-left, down) to world (bottom-left, up). text/line/clip are
-// skipped (no text rasterizer yet).
+// Append okn-ui rect/image/text DrawCommands as sprites. screen_h is used to flip
+// the y axis from UI (top-left, down) to world (bottom-left, up). Text renders via
+// the engine's 3x5 bitmap font, centered in the command's rect (widgets emit their
+// label with rect = the widget rect). line/clip are still skipped.
 inline void append_hud(SpriteBatch& batch,
                        const std::vector<okn::ui::DrawCommand>& commands,
                        float screen_h) {
+    using okn::render::sprite2d::draw_text;
+    using okn::render::sprite2d::text_width;
     for (const auto& c : commands) {
+        if (c.type == okn::ui::DrawCommand::Type::kText) {
+            if (c.text.empty()) { continue; }
+            const float px = c.rect.h * 0.6f / 5.0f;              // glyphs are 5 rows tall
+            const float w = text_width(c.text.c_str(), px) - px;  // drop the trailing gap
+            const float left = c.rect.x + (c.rect.w - w) * 0.5f;
+            const float top_ui = c.rect.y + (c.rect.h - 5.0f * px) * 0.5f;
+            draw_text(batch, c.text.c_str(), left, screen_h - top_ui, px, to_rgba8(c.color));
+            continue;
+        }
         if (c.type != okn::ui::DrawCommand::Type::kRect &&
             c.type != okn::ui::DrawCommand::Type::kImage) {
             continue;
