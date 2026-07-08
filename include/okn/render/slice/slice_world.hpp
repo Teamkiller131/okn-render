@@ -11,6 +11,8 @@
 #include <vector>
 
 #include <okn/ecs/world.hpp>
+#include <okn/ecs/serialization/serialize.hpp>
+#include <okn/math/algebra/quat.hpp>
 #include <okn/physics/impl/physics_factory.hpp>
 #include <okn/physics/api/physics_world.hpp>
 #include <okn/physics/dynamics/body.hpp>
@@ -59,13 +61,35 @@ public:
         const Entity e = ecs_.create_entity();
         ecs_.add_component(e, Transform2D{center, 0.0f, size});
         ecs_.add_component(e, SpriteComp{color, texture_id});
-        ecs_.add_component(e, BodyComp{bid});
+        ecs_.add_component(e, BodyComp{bid, dynamic ? 1u : 0u});
         if (is_player) {
             ecs_.add_component(e, PlayerTag{true});
             player_ = e;
             player_body_ = bid;
         }
         return e;
+    }
+
+    // ── EKO1 scene authoring: the ECS World IS the scene document ──
+    // save writes the World's EKO1 bytes (okn-ecs Serializer). load fills THIS
+    // (intended: freshly constructed) SliceWorld from EKO1 bytes and REBUILDS the
+    // physics bodies from Transform2D + BodyComp.kind — body_id is a live handle
+    // that dangles across a save, so the loader rewrites it. PlayerTag re-wires
+    // the player. Same-build data (host-endian), like every EKO1 stream.
+    auto save_scene_eko(const std::string& path) -> bool {
+        return okn::ecs::Serializer(ecs_).save_to_file(path);
+    }
+    auto load_scene_eko_bytes(const std::vector<okn::ecs::u8>& bytes) -> bool {
+        okn::ecs::Deserializer d(ecs_);
+        if (!d.deserialize(bytes)) { return false; }
+        rebuild_physics_from_components();
+        return true;
+    }
+    auto load_scene_eko(const std::string& path) -> bool {
+        okn::ecs::Serializer s(ecs_);
+        if (!s.load_from_file(path)) { return false; }
+        rebuild_physics_from_components();
+        return true;
     }
 
     auto spawn_ground(Vec2 center, Vec2 size, Rgba8 color) -> Entity {
@@ -151,6 +175,38 @@ public:
     [[nodiscard]] auto airborne() const -> bool { return airborne_; }
 
 private:
+    // The load half of the EKO1 round-trip: every entity with Transform2D +
+    // BodyComp gets a fresh physics body (static/dynamic by kind, rotated to the
+    // transform), and BodyComp.body_id is rewritten to the live handle.
+    void rebuild_physics_from_components() {
+        constexpr float kHalfDepth = 5.0f;
+        for (auto [e, t] : ecs_.query<Transform2D>()) {
+            auto* bc = ecs_.get_component<BodyComp>(e);
+            if (bc == nullptr) { continue; }
+            const bool dynamic = bc->kind == 1;
+            auto shape = std::make_unique<Box>(
+                Vec3{t->size.x * 0.5f, t->size.y * 0.5f, kHalfDepth});
+            RigidBody desc;
+            desc.type = dynamic ? BodyType::kDynamic : BodyType::kStatic;
+            desc.position = {t->position.x, t->position.y, 0.0f};
+            if (!dynamic) { desc.inv_mass = 0.0f; }
+            desc.material.friction = 0.4f;
+            desc.ccd_enabled = dynamic;
+            desc.set_shape(shape.get());
+            const u32 bid = phys_->create_body(desc);
+            shapes_.push_back(std::move(shape));
+            if (t->rotation != 0.0f) {
+                phys_->set_transform(bid, desc.position,
+                                     okn::math::Quat::from_axis_angle({0, 0, 1}, t->rotation));
+            }
+            bc->body_id = bid;
+            if (ecs_.get_component<PlayerTag>(e) != nullptr) {
+                player_ = e;
+                player_body_ = bid;
+            }
+        }
+    }
+
     std::unique_ptr<IPhysicsWorld> phys_;
     World ecs_;
     std::vector<std::unique_ptr<Box>> shapes_;

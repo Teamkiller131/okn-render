@@ -25,9 +25,13 @@ struct SpriteComp {
     u32 texture_id = 0;
 };
 
-// Link to the physics body that owns this entity's motion.
+// Link to the physics body that owns this entity's motion. `kind` (0 = static,
+// 1 = dynamic) makes the ECS bytes a COMPLETE scene document: an EKO1 load can
+// rebuild the physics body from Transform2D + kind alone. `body_id` is a LIVE
+// handle — it dangles across a save/load and is rewritten by the loader.
 struct BodyComp {
     u32 body_id = 0;
+    u32 kind = 0;
 };
 
 // Tag for the keyboard-controlled entity.

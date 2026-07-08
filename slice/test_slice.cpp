@@ -14,6 +14,7 @@
 #include <okn/ui/ui_types.hpp>
 
 #include <vector>
+#include <cstdio>
 #include <cstring>
 
 using namespace okn::render::slice;
@@ -100,6 +101,34 @@ TEST_CASE("slice: build_sprites reflects every drawable entity") {
 
     const SpriteBatch batch = world.build_sprites();
     CHECK(batch.sprite_count() == 3);
+}
+
+TEST_CASE("slice: EKO1 scene round-trip — save, load into a fresh world, physics rebuilt") {
+    // The ECS World is the scene document: Transform2D/SpriteComp/BodyComp.kind/
+    // PlayerTag are the whole scene; the loader rebuilds the Jolt bodies from them.
+    SliceWorld a;
+    a.spawn_ground({0.0f, -10.0f}, {100.0f, 20.0f}, rgba(60, 140, 70));
+    a.spawn_player({-20.0f, 30.0f}, {12.0f, 12.0f}, rgba(70, 130, 220));
+    a.spawn_dynamic({18.0f, 40.0f}, {10.0f, 10.0f}, rgba(220, 120, 60));
+    const char* path = "test_scene.eko";
+    REQUIRE(a.save_scene_eko(path));
+
+    SliceWorld b;
+    REQUIRE(b.load_scene_eko(path));
+    CHECK(b.ecs().entity_count() == 3);
+    REQUIRE(b.player().is_valid());
+    auto* pt = b.ecs().get_component<Transform2D>(b.player());
+    REQUIRE(pt != nullptr);
+    CHECK(pt->position.x == approx(-20.0f));   // transforms survived the bytes
+    CHECK(pt->position.y == approx(30.0f));
+
+    // The physics is genuinely REBUILT, not just component data: stepping the
+    // loaded world drops the player from y=30 onto the static ground (a landing),
+    // which only happens if both bodies exist and collide.
+    for (int i = 0; i < 240; ++i) { b.update(1.0f / 60.0f); }
+    CHECK(b.land_count() >= 1);
+    CHECK(pt->position.y < 10.0f);             // fell from 30 and rests low
+    std::remove(path);
 }
 
 TEST_CASE("slice: HUD bridge turns okn-ui DrawCommands into sprites (y-flipped)") {
