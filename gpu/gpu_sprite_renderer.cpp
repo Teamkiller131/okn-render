@@ -56,6 +56,36 @@ const char* kFsHlsl =
     "  return tex.Sample(smp, uv) * color;\n"
     "}\n";
 
+// GLSL (GLCORE33 desktop / GLES3+WebGL2) — one shared body, only the version
+// header differs, so the GLES3 variant can't drift from the exercised 330 one.
+// Uniform names match the sg_shader_desc declarations ("mvp"; sampler matches
+// the image_sampler_pair glsl_name "tex_smp"); attribute locations match the
+// pipeline layout order. The mvp is column-major — GL's native convention.
+#define OKN_SPRITE_VS_GLSL_BODY \
+    "uniform mat4 mvp;\n" \
+    "layout(location=0) in vec2 pos;\n" \
+    "layout(location=1) in vec2 uv;\n" \
+    "layout(location=2) in vec4 color;\n" \
+    "out vec2 v_uv;\n" \
+    "out vec4 v_color;\n" \
+    "void main() {\n" \
+    "  gl_Position = mvp * vec4(pos, 0.0, 1.0);\n" \
+    "  v_uv = uv;\n" \
+    "  v_color = color;\n" \
+    "}\n"
+
+#define OKN_SPRITE_FS_GLSL_BODY \
+    "uniform sampler2D tex_smp;\n" \
+    "in vec2 v_uv;\n" \
+    "in vec4 v_color;\n" \
+    "out vec4 frag_color;\n" \
+    "void main() { frag_color = texture(tex_smp, v_uv) * v_color; }\n"
+
+const char* kVsGlsl330 = "#version 330\n" OKN_SPRITE_VS_GLSL_BODY;
+const char* kFsGlsl330 = "#version 330\n" OKN_SPRITE_FS_GLSL_BODY;
+const char* kVsGles3 = "#version 300 es\n" OKN_SPRITE_VS_GLSL_BODY;
+const char* kFsGles3 = "#version 300 es\nprecision mediump float;\n" OKN_SPRITE_FS_GLSL_BODY;
+
 } // namespace
 
 struct DrawCall {
@@ -119,15 +149,26 @@ void GpuSpriteRenderer::init() {
     sd.attrs[0].sem_name = "POSITION"; sd.attrs[0].sem_index = 0;
     sd.attrs[1].sem_name = "TEXCOORD"; sd.attrs[1].sem_index = 0;
     sd.attrs[2].sem_name = "COLOR";    sd.attrs[2].sem_index = 0;
-    sd.vs.source = kVsHlsl;
+    // Shader source picked by the ACTIVE backend (this TU is shared by every
+    // consumer; the impl TU decides D3D11 vs GLCORE33 vs GLES3 at compile time).
+    const sg_backend backend = sg_query_backend();
+    if (backend == SG_BACKEND_GLCORE33) {
+        sd.vs.source = kVsGlsl330;
+        sd.fs.source = kFsGlsl330;
+    } else if (backend == SG_BACKEND_GLES3) {
+        sd.vs.source = kVsGles3;
+        sd.fs.source = kFsGles3;
+    } else {
+        sd.vs.source = kVsHlsl;
+        sd.vs.d3d11_target = "vs_4_0";
+        sd.fs.source = kFsHlsl;
+        sd.fs.d3d11_target = "ps_4_0";
+    }
     sd.vs.entry = "main";
-    sd.vs.d3d11_target = "vs_4_0";
     sd.vs.uniform_blocks[0].size = sizeof(float) * 16;
     sd.vs.uniform_blocks[0].uniforms[0].name = "mvp";
     sd.vs.uniform_blocks[0].uniforms[0].type = SG_UNIFORMTYPE_MAT4;
-    sd.fs.source = kFsHlsl;
     sd.fs.entry = "main";
-    sd.fs.d3d11_target = "ps_4_0";
     sd.fs.images[0].used = true;
     sd.fs.images[0].image_type = SG_IMAGETYPE_2D;
     sd.fs.images[0].sample_type = SG_IMAGESAMPLETYPE_FLOAT;
